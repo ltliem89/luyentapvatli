@@ -130,3 +130,12 @@ export const questions: Question[] = [
 
 export const totalGraded = questions.reduce(
   (sum, q) => sum + q.items.filter((i) => i.kind !== 'text').length, 0)
+
+// Học sinh mẫu để xem cách làm. Đây không phải học sinh thật,
+// mật khẩu dưới đây cũng chỉ là mật khẩu mẫu.
+export interface SampleStudent { id: string; name: string; password: string }
+export const sampleStudents: SampleStudent[] = [
+  { id: 'HS-MAU-01', name: 'Học sinh mẫu 1', password: 'matkhau-mau-1' },
+  { id: 'HS-MAU-02', name: 'Học sinh mẫu 2', password: 'matkhau-mau-2' },
+  { id: 'HS-MAU-03', name: 'Học sinh mẫu 3', password: 'matkhau-mau-3' },
+]

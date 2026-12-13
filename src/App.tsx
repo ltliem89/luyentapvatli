@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Exam, initialExams, questions, totalGraded } from './data'
+import { Exam, SampleStudent, initialExams, questions, sampleStudents, totalGraded } from './data'
 
 type Role = 'student' | 'teacher'
 type Screen = 'home' | 'exams' | 'take' | 'result' | 'teacher'
@@ -35,9 +35,32 @@ export default function App() {
   const [showBook, setShowBook] = useState(false)
   const [focusEvents, setFocusEvents] = useState<{ left: string; back?: string }[]>([])
   const [result, setResult] = useState<{ score: number; total: number } | null>(null)
+  // Bảo mật mạnh chỉ dành cho giáo viên. Học sinh không cần mã 6 số.
+  const [teacherSecurity, setTeacherSecurity] = useState<{ twoFactor: boolean; code: string }>(() => {
+    try { return JSON.parse(localStorage.getItem('ltvl-teacher-security') ?? '') }
+    catch { return { twoFactor: false, code: '' } }
+  })
+  const [loginCode, setLoginCode] = useState('')
+  const [teacherOldPass, setTeacherOldPass] = useState('')
+  const [teacherNewPass, setTeacherNewPass] = useState('')
+  const [teacherCodeInput, setTeacherCodeInput] = useState('')
+  const [securityMsg, setSecurityMsg] = useState('')
+  // Học sinh đổi mật khẩu dễ dàng: chỉ mật khẩu cũ và mật khẩu mới.
+  const [studentOldPass, setStudentOldPass] = useState('')
+  const [studentNewPass, setStudentNewPass] = useState('')
+  const [studentPassMsg, setStudentPassMsg] = useState('')
+  const [students, setStudents] = useState<SampleStudent[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ltvl-students') ?? '') as SampleStudent[] }
+    catch { return sampleStudents }
+  })
+  const [resetTarget, setResetTarget] = useState<SampleStudent | null>(null)
+  const [resetChoice, setResetChoice] = useState<'old' | 'new'>('old')
+  const [resetNewPass, setResetNewPass] = useState('')
   const leftAt = useRef<number | null>(null)
 
   useEffect(() => { localStorage.setItem('ltvl-exams', JSON.stringify(exams)) }, [exams])
+  useEffect(() => { localStorage.setItem('ltvl-teacher-security', JSON.stringify(teacherSecurity)) }, [teacherSecurity])
+  useEffect(() => { localStorage.setItem('ltvl-students', JSON.stringify(students)) }, [students])
   useEffect(() => {
     localStorage.setItem('ltvl-answers', JSON.stringify(answers))
     if (Object.keys(answers).length) {
@@ -69,7 +92,14 @@ export default function App() {
   const totalItems = questions.reduce((s, q) => s + q.items.length, 0)
 
   const login = () => {
-    if (!loginId.trim() || !loginPass.trim()) { alert('Em nhập ID và mật khẩu thầy đã cấp nhé.'); return }
+    if (!loginId.trim() || !loginPass.trim()) {
+      alert(role === 'teacher' ? 'Thầy nhập ID và mật khẩu giáo viên nhé.' : 'Em nhập ID và mật khẩu thầy đã cấp nhé.')
+      return
+    }
+    if (role === 'teacher' && teacherSecurity.twoFactor && loginCode.trim() !== teacherSecurity.code) {
+      alert('Mã 6 số chưa đúng. Thầy nhập lại mã bảo mật của giáo viên nhé.')
+      return
+    }
     setUser(loginId.trim())
     setScreen(role === 'teacher' ? 'teacher' : 'exams')
   }
@@ -87,6 +117,45 @@ export default function App() {
   }
   const patchExam = (code: string, patch: Partial<Exam>) =>
     setExams((list) => list.map((e) => (e.code === code ? { ...e, ...patch } : e)))
+
+  const changeTeacherPassword = () => {
+    if (!teacherOldPass.trim() || teacherNewPass.trim().length < 8) {
+      setSecurityMsg('Thầy nhập mật khẩu cũ và mật khẩu mới từ 8 ký tự trở lên nhé.')
+      return
+    }
+    setTeacherOldPass(''); setTeacherNewPass('')
+    setSecurityMsg('Đã đổi mật khẩu giáo viên. Lần sau thầy đăng nhập bằng mật khẩu mới.')
+  }
+  const toggleTwoFactor = (on: boolean) => {
+    if (on && !/^\d{6}$/.test(teacherCodeInput.trim())) {
+      setSecurityMsg('Thầy đặt mã gồm đúng 6 số rồi mới bật được.')
+      return
+    }
+    setTeacherSecurity({ twoFactor: on, code: on ? teacherCodeInput.trim() : '' })
+    setSecurityMsg(on
+      ? 'Đã bật mã 6 số cho giáo viên. Khi đăng nhập, thầy nhập thêm mã này.'
+      : 'Đã tắt mã 6 số của giáo viên.')
+  }
+  const changeStudentPassword = () => {
+    if (!studentOldPass.trim() || studentNewPass.trim().length < 6) {
+      setStudentPassMsg('Em nhập mật khẩu cũ và mật khẩu mới từ 6 ký tự trở lên nhé.')
+      return
+    }
+    setStudentOldPass(''); setStudentNewPass('')
+    setStudentPassMsg('Đã đổi mật khẩu. Lần sau em đăng nhập bằng mật khẩu mới nhé.')
+  }
+  const openReset = (student: SampleStudent) => {
+    setResetTarget(student); setResetChoice('old'); setResetNewPass(student.password)
+  }
+  const confirmReset = () => {
+    if (!resetTarget) return
+    const next = resetChoice === 'old' ? resetTarget.password : resetNewPass.trim()
+    if (next.length < 6) { alert('Mật khẩu mới cần từ 6 ký tự trở lên.'); return }
+    if (!confirm(`Cấp lại mật khẩu cho ${resetTarget.name}?`)) return
+    setStudents((list) => list.map((st) => (st.id === resetTarget.id ? { ...st, password: next } : st)))
+    setResetTarget(null)
+    setSecurityMsg(`Đã cấp lại mật khẩu cho ${resetTarget.name}. Thầy báo mật khẩu này cho học sinh nhé.`)
+  }
 
   return (
     <div className="app">
@@ -117,9 +186,16 @@ export default function App() {
               <button type="button" onClick={() => setShowPass(!showPass)}>{showPass ? 'Ẩn' : 'Hiện'}</button>
             </span>
           </label>
+          {role === 'teacher' && teacherSecurity.twoFactor && (
+            <label>Mã 6 số của giáo viên
+              <input inputMode="numeric" maxLength={6} value={loginCode}
+                onChange={(e) => setLoginCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="Nhập mã 6 số" autoComplete="one-time-code" />
+            </label>
+          )}
           <button className="primary big" onClick={login}>Đăng nhập</button>
           {role === 'teacher'
-            ? <p className="muted">Thầy đăng nhập để mở bài cho học sinh, xem điểm và thống kê. Quên mật khẩu thì liên hệ quản trị để được cấp lại.</p>
+            ? <p className="muted">Khu vực này chỉ dành cho giáo viên. Thầy đăng nhập để mở bài, xem điểm và cấp lại mật khẩu cho học sinh.</p>
             : <p className="muted">Đăng nhập bằng ID và mật khẩu thầy cấp. Quên mật khẩu thì báo thầy để được cấp lại.</p>}
         </main>
       )}
@@ -138,6 +214,20 @@ export default function App() {
             </article>
           ))}
           {exams.every((e) => !e.visible) && <p>Thầy chưa mở bài nào. Em chờ thầy mở bài rồi quay lại nhé.</p>}
+          <section className="panel">
+            <h3>Đổi mật khẩu của em</h3>
+            <p className="muted">Em chỉ cần nhập mật khẩu cũ và mật khẩu mới.</p>
+            <label>Mật khẩu cũ
+              <input type="password" value={studentOldPass} autoComplete="current-password"
+                onChange={(e) => setStudentOldPass(e.target.value)} placeholder="Nhập mật khẩu cũ" />
+            </label>
+            <label>Mật khẩu mới
+              <input type="password" value={studentNewPass} autoComplete="new-password"
+                onChange={(e) => setStudentNewPass(e.target.value)} placeholder="Nhập mật khẩu mới" />
+            </label>
+            <button className="primary" onClick={changeStudentPassword}>Đổi mật khẩu</button>
+            {studentPassMsg && <p className="ok">{studentPassMsg}</p>}
+          </section>
         </main>
       )}
 
@@ -259,8 +349,75 @@ export default function App() {
               </div>
             </article>
           ))}
+          <section className="panel">
+            <h3>Bảo mật giáo viên</h3>
+            <p className="muted">Phần này chỉ dành cho giáo viên. Học sinh không cần mã 6 số, chỉ đăng nhập bằng ID và mật khẩu thầy cấp.</p>
+            <label>Mật khẩu giáo viên hiện tại
+              <input type="password" value={teacherOldPass} autoComplete="current-password"
+                onChange={(e) => setTeacherOldPass(e.target.value)} placeholder="Nhập mật khẩu hiện tại" />
+            </label>
+            <label>Mật khẩu giáo viên mới
+              <input type="password" value={teacherNewPass} autoComplete="new-password"
+                onChange={(e) => setTeacherNewPass(e.target.value)} placeholder="Ít nhất 8 ký tự" />
+            </label>
+            <button className="primary" onClick={changeTeacherPassword}>Đổi mật khẩu giáo viên</button>
+            <label>Mã 6 số của giáo viên
+              <input inputMode="numeric" maxLength={6} value={teacherCodeInput}
+                onChange={(e) => setTeacherCodeInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="Đặt mã gồm 6 số" />
+            </label>
+            <label className="check-row">
+              <input type="checkbox" checked={teacherSecurity.twoFactor}
+                onChange={(e) => toggleTwoFactor(e.target.checked)} />
+              Bật xác thực hai lớp cho giáo viên bằng mã 6 số
+            </label>
+            {securityMsg && <p className="ok">{securityMsg}</p>}
+          </section>
+
+          <section className="panel">
+            <h3>Học sinh và mật khẩu</h3>
+            <p className="muted">Khi học sinh quên mật khẩu, thầy bấm Cấp lại mật khẩu. Màn hình sẽ gợi ý sẵn mật khẩu cũ để thầy chọn dùng lại hoặc nhập mật khẩu mới.</p>
+            {students.map((student) => (
+              <article key={student.id} className="exam-row">
+                <div>
+                  <strong>{student.name}</strong>
+                  <p className="muted">ID: {student.id}</p>
+                </div>
+                <button onClick={() => openReset(student)}>Cấp lại mật khẩu</button>
+              </article>
+            ))}
+          </section>
           <button onClick={() => { setUser(''); setScreen('home') }}>Đăng xuất giáo viên</button>
         </main>
+      )}
+
+      {resetTarget && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="Cấp lại mật khẩu cho học sinh">
+          <div className="dialog">
+            <h3>Cấp lại mật khẩu cho {resetTarget.name}</h3>
+            <p className="muted">Thầy chọn dùng lại mật khẩu cũ hoặc nhập mật khẩu mới cho học sinh.</p>
+            <label className="check-row">
+              <input type="radio" name="reset-choice" checked={resetChoice === 'old'}
+                onChange={() => { setResetChoice('old'); setResetNewPass(resetTarget.password) }} />
+              Dùng lại mật khẩu cũ: <strong>{resetTarget.password}</strong>
+            </label>
+            <label className="check-row">
+              <input type="radio" name="reset-choice" checked={resetChoice === 'new'}
+                onChange={() => setResetChoice('new')} />
+              Nhập mật khẩu mới
+            </label>
+            <label>Mật khẩu sẽ cấp cho học sinh
+              <input value={resetChoice === 'old' ? resetTarget.password : resetNewPass}
+                readOnly={resetChoice === 'old'}
+                onChange={(e) => setResetNewPass(e.target.value)}
+                placeholder="Nhập mật khẩu mới" />
+            </label>
+            <div className="dialog-actions">
+              <button onClick={() => setResetTarget(null)}>Hủy</button>
+              <button className="primary" onClick={confirmReset}>Xác nhận cấp lại</button>
+            </div>
+          </div>
+        </div>
       )}
 
       <footer className="muted center">
