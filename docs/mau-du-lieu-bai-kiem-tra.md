@@ -32,4 +32,4 @@ các ý chấm. Mỗi ý chấm gồm:
 2. Kiểm định khoa học + hiển thị công thức trước khi bật cho học sinh.
 3. Nạp bài ở trạng thái Tắt → giáo viên xem thử ở chế độ giáo viên → Bật cho học sinh.
 4. Điểm, thống kê từng câu, lịch sử nộp tách riêng theo mã bài.
-5. Đồng bộ danh mục bài sang Google Sheets quản lý (sheet BaiKiemTra) của phuthienle722@gmail.com.
+5. Đồng bộ danh mục bài sang Google Sheets quản lý (sheet BaiKiemTra).

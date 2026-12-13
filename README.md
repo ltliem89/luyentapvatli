@@ -26,3 +26,26 @@ Web luyện tập và kiểm tra Vật lí cho học sinh, giáo viên quản l�
 ## Bảo mật dữ liệu
 
 Kho này không chứa mật khẩu, danh sách học sinh hay dữ liệu điểm thật. Dữ liệu lớp và bài nộp nằm trong hệ thống quản lý riêng của giáo viên.
+
+## Chạy local
+
+```bash
+npm install
+npm run dev
+```
+
+Mở địa chỉ Vite in ra (thường là http://localhost:5173).
+
+## Đưa lên Vercel
+
+1. Vào https://vercel.com, chọn **Add New → Project**.
+2. Import repo GitHub `ltliem89/luyentapvatli`.
+3. Framework Preset: **Vite**. Build Command: `npm run build`. Output Directory: `dist`.
+4. (Tùy chọn) Thêm biến môi trường `VITE_TEXTBOOK_URL` nếu có link sách giáo khoa xem kèm.
+5. Bấm **Deploy**, chờ build xong rồi mở link Vercel cấp.
+
+Repo đã có sẵn `vercel.json` cấu hình Vite, build command, output `dist` và rewrite SPA về `index.html`.
+
+## Lưu ý bản pilot frontend
+
+Đây là bản pilot frontend để đưa lên Vercel thử giao diện và luồng làm bài. Đăng nhập là demo tại trình duyệt, bài làm tự lưu bằng localStorage, khóa chấm demo nằm phía client nên học sinh xem mã nguồn có thể thấy đáp án demo. Khi pilot thật cần backend cho: tài khoản thật và mật khẩu băm phía máy chủ, chấm điểm chính thức phía máy chủ, lưu bài nộp, đồng bộ Google Sheets và phân quyền giáo viên/học sinh.

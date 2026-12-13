@@ -1,0 +1,53 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #eef2fb; color: #17233f; font-size: 16px; line-height: 1.55; }
+.app { max-width: 1100px; margin: 0 auto; padding: 16px; }
+.hero { background: linear-gradient(120deg, #173a7d, #5442a4); color: #fff; border-radius: 18px; padding: 22px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
+.hero h1 { margin: 0 0 4px; font-size: clamp(24px, 5vw, 36px); }
+.hero p { margin: 0; opacity: .92; }
+.role-switch { display: flex; background: rgba(255,255,255,.16); border-radius: 999px; padding: 4px; }
+.role-switch button { border: 0; background: transparent; color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 16px; min-height: 44px; cursor: pointer; }
+.role-switch button.active { background: #fff; color: #27356e; font-weight: 700; }
+.card { background: #fff; border-radius: 16px; padding: 22px; margin-top: 16px; box-shadow: 0 4px 18px rgba(23,35,63,.08); }
+.card.narrow { max-width: 480px; margin-left: auto; margin-right: auto; }
+label { display: block; margin: 12px 0; font-weight: 600; }
+input[type="text"], input:not([type]), input[type="password"], textarea { width: 100%; padding: 12px; border: 1px solid #b9c4dd; border-radius: 10px; font-size: 16px; margin-top: 6px; }
+.pass-row { display: flex; gap: 8px; align-items: end; }
+button { min-height: 44px; padding: 10px 16px; border-radius: 10px; border: 1px solid #b9c4dd; background: #fff; font-size: 16px; cursor: pointer; }
+button.primary { background: #2b50c8; border-color: #2b50c8; color: #fff; font-weight: 700; }
+button.big { width: 100%; margin-top: 14px; }
+.muted { color: #5a6a8c; font-weight: 400; }
+.center { text-align: center; margin: 20px 0; }
+.exam-row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; align-items: center; border: 1px solid #dbe3f5; border-radius: 14px; padding: 16px; margin: 12px 0; }
+.exam-row p { margin: 4px 0 0; }
+.toggles { display: grid; gap: 6px; }
+.toggles label { margin: 0; font-weight: 500; }
+.take-layout { display: block; }
+.take-layout.with-book { display: grid; grid-template-columns: minmax(300px, 42%) 1fr; gap: 16px; align-items: start; }
+.book-panel { background: #fff; border-radius: 16px; padding: 16px; margin-top: 16px; position: sticky; top: 12px; box-shadow: 0 4px 18px rgba(23,35,63,.08); }
+.book-panel iframe { width: 100%; height: 70vh; border: 1px solid #dbe3f5; border-radius: 10px; }
+.book-head, .take-head { display: flex; justify-content: space-between; gap: 12px; align-items: start; flex-wrap: wrap; }
+.progress-wrap { position: sticky; top: 0; background: #fff; padding: 10px 0; z-index: 2; }
+.progress { height: 10px; background: #dbe3f5; border-radius: 999px; overflow: hidden; }
+.progress span { display: block; height: 100%; background: linear-gradient(90deg, #2b50c8, #7a5af8); transition: width .25s; }
+.qmap { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+.qmap a { min-width: 44px; min-height: 44px; display: grid; place-items: center; border: 1px solid #b9c4dd; border-radius: 10px; color: inherit; text-decoration: none; }
+.qmap a.done { background: #2b50c8; color: #fff; }
+.question { border-top: 1px solid #e4eaf7; padding: 16px 0; }
+.part { color: #5442a4; font-weight: 700; margin: 0; }
+.question h3 { margin: 4px 0; }
+.item { margin: 12px 0; }
+.option { display: block; font-weight: 500; padding: 8px 10px; border: 1px solid #e4eaf7; border-radius: 10px; }
+details { margin-top: 8px; color: #37497a; }
+.ok { color: #137333; } .bad { color: #b3261e; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 14px 0; }
+.stats div { background: #eef2fb; border-radius: 14px; padding: 16px; display: grid; }
+.stats strong { font-size: 28px; }
+@media (max-width: 760px) {
+  .app { padding: 10px; }
+  .card { padding: 16px; }
+  .take-layout.with-book { display: block; }
+  .book-panel { position: fixed; inset: auto 0 0 0; max-height: 78dvh; overflow: auto; z-index: 10; border-radius: 18px 18px 0 0; margin: 0; }
+  .book-panel iframe { height: 55dvh; }
+  .exam-row { align-items: stretch; }
+  .exam-row .primary { width: 100%; }
+}
