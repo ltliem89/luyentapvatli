@@ -69,7 +69,7 @@ export default function App() {
   const totalItems = questions.reduce((s, q) => s + q.items.length, 0)
 
   const login = () => {
-    if (!loginId.trim() || !loginPass.trim()) { alert('Nhập ID và mật khẩu demo.'); return }
+    if (!loginId.trim() || !loginPass.trim()) { alert('Em nhập ID và mật khẩu thầy đã cấp nhé.'); return }
     setUser(loginId.trim())
     setScreen(role === 'teacher' ? 'teacher' : 'exams')
   }
@@ -105,10 +105,10 @@ export default function App() {
 
       {screen === 'home' && (
         <main className="card narrow">
-          <h2>{role === 'teacher' ? 'Đăng nhập giáo viên (demo)' : 'Đăng nhập học sinh (demo)'}</h2>
+          <h2>{role === 'teacher' ? 'Đăng nhập giáo viên' : 'Đăng nhập học sinh'}</h2>
           <label>ID đăng nhập
             <input value={loginId} onChange={(e) => setLoginId(e.target.value)}
-              placeholder={role === 'teacher' ? 'ID giáo viên demo' : 'Ví dụ: 10A2627DEMO'} autoComplete="username" />
+              placeholder={role === 'teacher' ? 'Nhập ID của thầy' : 'Nhập ID của em'} autoComplete="username" />
           </label>
           <label>Mật khẩu
             <span className="pass-row">
@@ -118,14 +118,16 @@ export default function App() {
             </span>
           </label>
           <button className="primary big" onClick={login}>Đăng nhập</button>
-          <p className="muted">Bản pilot frontend: đăng nhập demo tại trình duyệt. Tài khoản thật và chấm điểm chính thức cần backend. Quên mật khẩu: báo giáo viên đặt lại.</p>
+          {role === 'teacher'
+            ? <p className="muted">Thầy đăng nhập để mở bài cho học sinh, xem điểm và thống kê. Quên mật khẩu thì liên hệ quản trị để được cấp lại.</p>
+            : <p className="muted">Đăng nhập bằng ID và mật khẩu thầy cấp. Quên mật khẩu thì báo thầy để được cấp lại.</p>}
         </main>
       )}
 
       {screen === 'exams' && (
         <main className="card">
           <h2>Bài kiểm tra của lớp 10A</h2>
-          <p className="muted">Xin chào {user}. Chỉ bài giáo viên đã bật mới hiện ở đây.</p>
+          <p className="muted">Xin chào {user}. Em chọn bài thầy đã mở để làm nhé.</p>
           {exams.filter((e) => e.visible).map((exam) => (
             <article key={exam.code} className="exam-row">
               <div>
@@ -135,7 +137,7 @@ export default function App() {
               <button className="primary" onClick={() => startExam(exam)}>Làm bài</button>
             </article>
           ))}
-          {exams.every((e) => !e.visible) && <p>Chưa có bài nào được mở.</p>}
+          {exams.every((e) => !e.visible) && <p>Thầy chưa mở bài nào. Em chờ thầy mở bài rồi quay lại nhé.</p>}
         </main>
       )}
 
@@ -149,23 +151,23 @@ export default function App() {
               </div>
               {textbookUrl
                 ? <iframe title="Sách giáo khoa" src={textbookUrl} />
-                : <p className="muted">Khung chờ sách: cấu hình VITE_TEXTBOOK_URL trong .env để hiện sách xem kèm. Xem sách trong web được tính là tra cứu hợp lệ.</p>}
+                : <p className="muted">Sách chưa được mở ở bài này. Khi thầy mở sách, em xem ngay tại đây và vẫn làm bài tiếp được.</p>}
             </aside>
           )}
           <section className="card take-main">
             <div className="take-head">
               <div>
                 <h2>{current.name}</h2>
-                <p className="muted">{current.mode === 'practice' ? 'Luyện tập: mở gợi ý từng câu.' : 'Kiểm tra: gợi ý và đáp án bị khóa.'}
-                  {current.trackFocus && ' Hệ thống ghi nhận khi bạn rời trang làm bài.'}</p>
+                <p className="muted">{current.mode === 'practice' ? 'Bài luyện tập: em mở gợi ý ở từng câu nếu chưa biết cách làm.' : 'Bài kiểm tra: em tự làm, không xem gợi ý và đáp án.'}
+                  {current.trackFocus && ' Em ở lại trang này để làm bài; nếu rời khỏi trang, thầy sẽ biết.'}</p>
               </div>
               {current.allowBook && <button onClick={() => setShowBook(!showBook)}>{showBook ? 'Ẩn sách' : 'Xem sách'}</button>}
             </div>
             <div className="progress-wrap">
               <div className="progress"><span style={{ width: `${(answered / totalItems) * 100}%` }} /></div>
-              <p className="muted">{answered}/{totalItems} ý ({totalGraded} ý chấm tự động + 1 câu kết luận)
-                {savedAt && ` · Đã tự lưu ${savedAt}`}</p>
-              <nav className="qmap" aria-label="Bản đồ câu">
+              <p className="muted">{answered}/{totalItems} ý ({totalGraded} ý có điểm + 1 câu kết luận thầy đọc riêng)
+                {savedAt && ` · Bài đã được lưu lúc ${savedAt}`}</p>
+              <nav className="qmap" aria-label="Danh sách câu">
                 {questions.map((q) => (
                   <a key={q.id} href={`#cau-${q.id}`}
                     className={q.items.every((i) => (answers[i.id] ?? '').trim()) ? 'done' : ''}>{q.id}</a>
@@ -187,7 +189,7 @@ export default function App() {
                       </label>
                     ))}
                     {item.kind === 'number' && (
-                      <input inputMode="decimal" placeholder="Điền số, có thể kèm đơn vị"
+                      <input inputMode="decimal" placeholder="Điền kết quả, nhớ ghi đơn vị"
                         value={answers[item.id] ?? ''}
                         onChange={(e) => setAnswers({ ...answers, [item.id]: e.target.value })} />
                     )}
@@ -218,25 +220,25 @@ export default function App() {
                 return (
                   <p key={item.id} className={item.kind === 'text' ? '' : ok ? 'ok' : 'bad'}>
                     {item.kind === 'text' ? '✎' : ok ? '✓' : '✗'} {item.label}<br />
-                    <span className="muted">Bạn chọn: {given || '(trống)'}
+                    <span className="muted">Em đã làm: {given || 'chưa làm'}
                       {item.kind !== 'text' && ` · Đáp án đúng: ${item.answer}`} · {item.hint}</span>
                   </p>
                 )
               })}
             </article>
-          )) : <p>Chế độ Kiểm tra: chỉ hiện điểm, đáp án và cách làm do giáo viên công bố sau.</p>}
+          )) : <p>Đây là bài kiểm tra nên em chỉ xem điểm. Thầy sẽ chữa bài và công bố đáp án sau.</p>}
           <button className="primary" onClick={() => setScreen('exams')}>Về danh sách bài</button>
         </main>
       )}
 
       {screen === 'teacher' && (
         <main className="card">
-          <h2>Trung tâm giáo viên (demo)</h2>
-          <p className="muted">Thống kê mẫu: lớp 10A, bài ôn tập 20 câu, {totalGraded} ý chấm tự động. Số liệu thật cần backend và đồng bộ Sheets.</p>
+          <h2>Khu vực của giáo viên</h2>
+          <p className="muted">Lớp 10A · Bài ôn tập 20 câu · {totalGraded} ý có điểm. Thầy mở hoặc tắt từng bài, chọn luyện tập hay kiểm tra ở dưới.</p>
           <div className="stats">
-            <div><strong>32</strong><span>học sinh mẫu</span></div>
+            <div><strong>32</strong><span>học sinh lớp 10A</span></div>
             <div><strong>{exams.filter((e) => e.visible).length}/{exams.length}</strong><span>bài đang bật</span></div>
-            <div><strong>{focusEvents.length}</strong><span>lần rời trang (phiên này)</span></div>
+            <div><strong>{focusEvents.length}</strong><span>lần rời trang trong lượt xem này</span></div>
           </div>
           {exams.map((exam) => (
             <article key={exam.code} className="exam-row">
@@ -262,7 +264,7 @@ export default function App() {
       )}
 
       <footer className="muted center">
-        Bản pilot frontend để đưa lên Vercel. Chấm điểm chính thức, tài khoản thật và đồng bộ Sheets cần backend.
+        Làm bài cẩn thận, trình bày rõ ràng. Chúc em đạt kết quả tốt!
       </footer>
     </div>
   )

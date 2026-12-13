@@ -27,7 +27,7 @@ export interface Exam {
 
 export const initialExams: Exam[] = [
   { code: 'VL10-CHK1-ONTAP-01', name: 'Ôn tập kiểm tra Cuối học kỳ 1 — Vật lí 10', className: '10A', visible: true, mode: 'practice', allowBook: true, trackFocus: true },
-  { code: 'VL10-MAU-02', name: 'Bài mẫu thứ hai (đang tắt để rà soát)', className: '10A', visible: false, mode: 'test', allowBook: false, trackFocus: true },
+  { code: 'VL10-MAU-02', name: 'Bài kiểm tra thứ hai (chưa mở cho học sinh)', className: '10A', visible: false, mode: 'test', allowBook: false, trackFocus: true },
 ]
 
 const c = (id: string, label: string, options: string[], answer: string, hint: string): Item =>
@@ -37,9 +37,8 @@ const n = (id: string, label: string, answer: string, accept: string[], hint: st
 const tf = (id: string, label: string, answer: string, hint: string): Item =>
   ({ id, label, kind: 'truefalse', options: ['Đúng', 'Sai'], answer, hint })
 
-// Bộ câu demo đại diện đủ 5 phần A–E và đủ dạng câu.
-// Bản pilot frontend: khóa chấm demo nằm phía trình duyệt.
-// Khi pilot thật, chấm điểm chính thức phải chuyển về backend.
+// Bộ câu hỏi gồm 5 phần A–E và đủ các dạng câu học sinh thường gặp.
+// Khi dùng chính thức, việc chấm điểm cần được bảo vệ để học sinh không xem trước đáp án.
 export const questions: Question[] = [
   { id: 1, part: 'A. Khởi động', title: 'Ghép công thức với đại lượng', stem: 'Chọn đại lượng mà mỗi công thức dùng để tính.', items: [
     c('1.1', 'v = v₀ + a·t', ['Vận tốc', 'Quãng đường', 'Lực', 'Trọng lượng'], 'Vận tốc', 'Công thức vận tốc theo thời gian của chuyển động thẳng biến đổi đều.'),
