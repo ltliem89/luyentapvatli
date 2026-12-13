@@ -50,7 +50,13 @@ export default function App() {
   const [studentNewPass, setStudentNewPass] = useState('')
   const [studentPassMsg, setStudentPassMsg] = useState('')
   const [students, setStudents] = useState<SampleStudent[]>(() => {
-    try { return JSON.parse(localStorage.getItem('ltvl-students') ?? '') as SampleStudent[] }
+    try {
+      const saved = JSON.parse(localStorage.getItem('ltvl-students') ?? '') as SampleStudent[]
+      // Máy đã mở bản cũ vẫn thấy tài khoản demo123 ở cuối danh sách.
+      return saved.some((st) => st.id.toLowerCase() === 'demo123')
+        ? saved
+        : [...saved, sampleStudents[0]]
+    }
     catch { return sampleStudents }
   })
   const [resetTarget, setResetTarget] = useState<SampleStudent | null>(null)
@@ -100,7 +106,9 @@ export default function App() {
       alert('Mã 6 số chưa đúng. Thầy nhập lại mã bảo mật của giáo viên nhé.')
       return
     }
-    setUser(loginId.trim())
+    setUser(role === 'student' && loginId.trim().toLowerCase() === 'demo123'
+      ? 'Học sinh demo'
+      : loginId.trim())
     setScreen(role === 'teacher' ? 'teacher' : 'exams')
   }
   const startExam = (exam: Exam) => { setCurrent(exam); setResult(null); setScreen('take') }

@@ -135,6 +135,7 @@ export const totalGraded = questions.reduce(
 // mật khẩu dưới đây cũng chỉ là mật khẩu mẫu.
 export interface SampleStudent { id: string; name: string; password: string }
 export const sampleStudents: SampleStudent[] = [
+  { id: 'demo123', name: 'Học sinh demo', password: 'matkhau-mau-demo' },
   { id: 'HS-MAU-01', name: 'Học sinh mẫu 1', password: 'matkhau-mau-1' },
   { id: 'HS-MAU-02', name: 'Học sinh mẫu 2', password: 'matkhau-mau-2' },
   { id: 'HS-MAU-03', name: 'Học sinh mẫu 3', password: 'matkhau-mau-3' },
