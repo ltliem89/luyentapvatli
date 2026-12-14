@@ -14,6 +14,15 @@ interface IntegrityEvent {
   durationSec?: number
   detail?: string
 }
+interface ActionLogEntry {
+  id: string
+  at: string
+  actor: string
+  action: string
+  examCode?: string
+  studentId?: string
+  detail?: string
+}
 interface ProgressState {
   answers: Record<string, string>
   currentQuestionId: number
@@ -28,13 +37,19 @@ interface ProgressState {
   enteredAt: string
   unlockedAtLeaveCount: number
   result: { score: number; total: number } | null
+  startedAt: string
+  submittedAt: string
+  submitReason: 'manual' | 'timeout' | ''
+  warned5: boolean
+  warned1: boolean
   savedAt: string
   updatedAt: number
 }
 const emptyProgress = (): ProgressState => ({
   answers: {}, currentQuestionId: 1, scrollY: 0, showBook: false,
   focusEvents: [], integrityEvents: [], locked: false, manualLocked: false, alertActive: false, lastAlertAt: '', enteredAt: '', unlockedAtLeaveCount: 0,
-  result: null, savedAt: '', updatedAt: 0,
+  result: null, startedAt: '', submittedAt: '', submitReason: '', warned5: false, warned1: false,
+  savedAt: '', updatedAt: 0,
 })
 const integrityLabels: Record<IntegrityType, string> = {
   leave: 'Rời trang / chuyển tab', return: 'Quay lại trang làm bài',
@@ -47,6 +62,10 @@ const integrityLabels: Record<IntegrityType, string> = {
 const leaveTypes: IntegrityType[] = ['leave', 'blur', 'fullscreen-exit']
 const countLeaves = (events: IntegrityEvent[] = []) =>
   events.filter((e) => leaveTypes.includes(e.type)).length
+const fmtClock = (totalSec: number) => {
+  const sec = Math.max(0, Math.ceil(totalSec))
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
+}
 const fmtTime = (iso: string) => {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN')
@@ -86,6 +105,7 @@ export default function App() {
         maxLeave: e.maxLeave ?? 3,
         requireFullscreen: e.requireFullscreen ?? true,
         sessionOpen: e.sessionOpen ?? e.visible,
+        durationMinutes: e.durationMinutes ?? 30,
       }))
     } catch { return initialExams }
   })
@@ -94,6 +114,16 @@ export default function App() {
   // Tiến độ tách riêng theo tài khoản + bài. Đăng xuất không xóa phần này.
   const [progressStore, setProgressStore] = useState<Record<string, ProgressState>>(
     () => readJson('ltvl-progress-v1', {}))
+  const [actionLog, setActionLog] = useState<ActionLogEntry[]>(() => readJson('ltvl-action-log-v1', []))
+  const logAction = (action: string, detail?: string, examCode?: string, studentId?: string, actor?: string) => {
+    const entry: ActionLogEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      at: new Date().toISOString(), actor: actor || accountId || user || 'chưa đăng nhập',
+      action, detail, examCode: examCode || currentCode || undefined,
+      studentId: studentId || (accountId && accountId !== teacherId ? accountId : undefined),
+    }
+    setActionLog((old) => [entry, ...old].slice(0, 500))
+  }
   const progressKey = accountId && currentCode ? `${accountId.toLowerCase()}::${currentCode}` : ''
   const progress: ProgressState = { ...emptyProgress(), ...(progressKey ? progressStore[progressKey] : undefined) }
   const answers = progress.answers
@@ -120,6 +150,9 @@ export default function App() {
   const setResult = (next: { score: number; total: number } | null) => patchProgress({ result: next })
   const logIntegrity = (type: IntegrityType, detail?: string, durationSec?: number) => {
     if (!progressKey) return
+    if (leaveTypes.includes(type) || type === 'return' || type === 'focus') {
+      logAction(integrityLabels[type], durationSec !== undefined ? `${durationSec} giây` : detail)
+    }
     const event: IntegrityEvent = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       type, at: new Date().toISOString(), detail, durationSec,
@@ -187,11 +220,18 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement))
   const [fullscreenUnsupported, setFullscreenUnsupported] = useState(false)
   const [boardExamCode, setBoardExamCode] = useState('')
+  const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({})
+  const [nowMs, setNowMs] = useState(Date.now())
 
   useEffect(() => { localStorage.setItem('ltvl-exams', JSON.stringify(exams)) }, [exams])
   useEffect(() => { localStorage.setItem('ltvl-teacher-security', JSON.stringify(teacherSecurity)) }, [teacherSecurity])
   useEffect(() => { localStorage.setItem('ltvl-students', JSON.stringify(students)) }, [students])
   useEffect(() => { localStorage.setItem('ltvl-progress-v1', JSON.stringify(progressStore)) }, [progressStore])
+  useEffect(() => { localStorage.setItem('ltvl-action-log-v1', JSON.stringify(actionLog)) }, [actionLog])
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
   useEffect(() => {
     if (!accountId || !user) return
     const session: SessionState = { role, accountId, user, loginId, screen, currentCode }
@@ -409,10 +449,21 @@ export default function App() {
       return
     }
     if (key && accountId !== teacherId) {
+      const nowIso = new Date().toISOString()
       setProgressStore((store) => {
         const old: ProgressState = { ...emptyProgress(), ...store[key] }
-        return { ...store, [key]: { ...old, enteredAt: old.enteredAt || new Date().toISOString(), updatedAt: Date.now() } }
+        const retake = Boolean(old.result)
+        return { ...store, [key]: { ...old,
+          enteredAt: old.enteredAt || nowIso,
+          startedAt: retake || !old.startedAt ? nowIso : old.startedAt,
+          submittedAt: retake ? '' : old.submittedAt,
+          submitReason: retake ? '' : old.submitReason,
+          warned5: retake ? false : old.warned5,
+          warned1: retake ? false : old.warned1,
+          updatedAt: Date.now() } }
       })
+      logAction(existing?.startedAt && !existing.result ? 'Vào lại bài, giữ nguyên giờ' : 'Vào bài, bắt đầu tính giờ',
+        `Thời gian làm bài ${exam.durationMinutes ?? 30} phút`, exam.code, accountId)
     }
     if (key && !progressStore[key]) {
       // Chuyển đáp án của bản cũ (chưa tách theo học sinh) vào đúng lượt đầu tiên mở bài.
@@ -433,19 +484,61 @@ export default function App() {
     setCurrentCode(exam.code)
     setScreen('take')
   }
-  const submit = () => {
-    const missing = totalItems - answered
-    if (missing > 0 && !confirm(`Còn ${missing} ý chưa làm. Vẫn nộp bài?`)) return
+  const gradeAndSubmit = (reason: 'manual' | 'timeout') => {
+    if (progress.result) return
     let score = 0
     for (const q of questions) for (const item of q.items) {
       if (item.kind === 'text') continue
       if (isCorrect(answers[item.id] ?? '', item.answer, item.accept)) score++
     }
-    setResult({ score, total: totalGraded })
+    patchProgress({ result: { score, total: totalGraded }, submittedAt: new Date().toISOString(), submitReason: reason })
+    logAction(reason === 'timeout' ? 'Hết giờ, tự nộp bài' : 'Nộp bài', `${score}/${totalGraded} ý`)
     setScreen('result')
   }
+  const submit = () => {
+    const missing = totalItems - answered
+    if (missing > 0 && !confirm(`Còn ${missing} ý chưa làm. Vẫn nộp bài?`)) return
+    gradeAndSubmit('manual')
+  }
+  const durationMinutes = current?.durationMinutes ?? 30
+  const startedMs = progress.startedAt ? new Date(progress.startedAt).getTime() : 0
+  const remainingSec = startedMs ? durationMinutes * 60 - (nowMs - startedMs) / 1000 : durationMinutes * 60
+  useEffect(() => {
+    if (screen === 'take' && current && accountId && accountId !== teacherId && !progress.startedAt && !progress.result) {
+      patchProgress({ startedAt: progress.enteredAt || new Date().toISOString(), enteredAt: progress.enteredAt || new Date().toISOString() })
+    }
+    // Khởi tạo giờ cho lượt bài cũ chưa có mốc bắt đầu.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, current?.code, progressKey, progress.startedAt, progress.result])
+  useEffect(() => {
+    if (screen !== 'take' || !current || accountId === teacherId || !progress.startedAt || progress.result) return
+    if (remainingSec <= 300 && remainingSec > 60 && !progress.warned5) {
+      patchProgress({ warned5: true })
+      setIntegrityWarning('Còn 5 phút nữa là hết giờ. Em kiểm tra lại bài và chuẩn bị nộp nhé.')
+      logAction('Cảnh báo còn 5 phút')
+    }
+    if (remainingSec <= 60 && remainingSec > 0 && !progress.warned1) {
+      patchProgress({ warned1: true })
+      setIntegrityWarning('Còn 1 phút nữa là hết giờ. Hết giờ bài sẽ tự nộp.')
+      logAction('Cảnh báo còn 1 phút')
+    }
+    if (remainingSec <= 0) gradeAndSubmit('timeout')
+    // Chỉ chạy theo đồng hồ đếm ngược của lượt bài hiện tại.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nowMs, screen, current?.code, progress.startedAt, progress.result, remainingSec])
   const patchExam = (code: string, patch: Partial<Exam>) =>
     setExams((list) => list.map((e) => (e.code === code ? { ...e, ...patch } : e)))
+  const setSessionOpen = (exam: Exam, open: boolean) => {
+    patchExam(exam.code, { sessionOpen: open })
+    logAction(open ? 'Mở phiên bài tập' : 'Tắt phiên bài tập', exam.name, exam.code, undefined, teacherId)
+  }
+  const saveDuration = (exam: Exam) => {
+    const minutes = Math.max(1, Math.min(180, Math.round(Number(durationDrafts[exam.code] ?? exam.durationMinutes ?? 30) || 30)))
+    patchExam(exam.code, { durationMinutes: minutes })
+    setDurationDrafts((old) => ({ ...old, [exam.code]: String(minutes) }))
+    logAction('Đổi thời gian làm bài', `${exam.durationMinutes ?? 30} phút → ${minutes} phút`, exam.code, undefined, teacherId)
+    setSecurityMsg(`Đã lưu thời gian làm bài ${minutes} phút cho bài này. Học sinh đang làm sẽ thấy giờ còn lại đổi theo, không bị tính lại từ đầu.`)
+  }
   const enterFullscreen = async () => {
     try {
       if (!document.documentElement.requestFullscreen) throw new Error('unsupported')
@@ -471,6 +564,7 @@ export default function App() {
         },
       }
     })
+    logAction('Mở khóa học sinh', undefined, key.split('::')[1], key.split('::')[0], teacherId)
     setSecurityMsg('Đã mở khóa. Học sinh đăng nhập lại sẽ làm tiếp đúng tiến độ cũ.')
   }
 
@@ -485,9 +579,11 @@ export default function App() {
           at: new Date().toISOString(), detail: locked ? 'Thầy khóa học sinh này, tiến độ giữ nguyên' : 'Thầy cho phép học sinh làm tiếp, tiến độ giữ nguyên' }],
         updatedAt: Date.now() } }
     })
+    logAction(locked ? 'Khóa học sinh' : 'Cho phép học sinh làm tiếp', undefined, examCode, studentId, teacherId)
     setSecurityMsg(locked ? 'Đã khóa học sinh này. Tiến độ vẫn còn nguyên.' : 'Đã cho phép học sinh làm tiếp đúng tiến độ cũ.')
   }
   const acknowledgeAlert = (key: string) => {
+    logAction('Xác nhận cảnh báo, tắt đèn đỏ', undefined, key.split('::')[1], key.split('::')[0], teacherId)
     setProgressStore((store) => {
       const old: ProgressState = { ...emptyProgress(), ...store[key] }
       return { ...store, [key]: { ...old, alertActive: false,
@@ -594,7 +690,7 @@ export default function App() {
               <div>
                 <strong>{exam.name}</strong>
                 <p className="muted">{exam.code} · Lớp {exam.className} · {exam.mode === 'practice' ? 'Luyện tập (mở gợi ý)' : 'Kiểm tra (khóa gợi ý)'}
-                  {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'}</p>
+                  {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'} · Thời gian làm bài {exam.durationMinutes ?? 30} phút</p>
               </div>
               <button className="primary" onClick={() => startExam(exam)}
                 disabled={!exam.sessionOpen && !progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt}>
@@ -641,6 +737,10 @@ export default function App() {
               </div>
               {current.allowBook && <button onClick={() => setShowBook(!showBook)}>{showBook ? 'Ẩn sách' : 'Xem sách'}</button>}
               <button onClick={logout}>Đăng xuất</button>
+            </div>
+            <div className={`timer ${remainingSec <= 60 ? 'danger' : remainingSec <= 300 ? 'warning' : ''}`} role="timer" aria-live="polite">
+              <span>Thời gian còn lại</span><strong>{fmtClock(remainingSec)}</strong>
+              <span>{durationMinutes} phút cho bài này</span>
             </div>
             <div className="progress-wrap">
               <div className="progress"><span style={{ width: `${(answered / totalItems) * 100}%` }} /></div>
@@ -760,7 +860,14 @@ export default function App() {
               </div>
               <div className="toggles">
                 <label><input type="checkbox" checked={exam.sessionOpen}
-                  onChange={(e) => patchExam(exam.code, { sessionOpen: e.target.checked })} /> Mở phiên cho học sinh vào làm</label>
+                  onChange={(e) => setSessionOpen(exam, e.target.checked)} /> Mở phiên cho học sinh vào làm</label>
+                <label>Thời gian làm bài (phút)
+                  <span className="pass-row">
+                    <input type="number" min={1} max={180} value={durationDrafts[exam.code] ?? String(exam.durationMinutes ?? 30)}
+                      onChange={(e) => setDurationDrafts((old) => ({ ...old, [exam.code]: e.target.value }))} />
+                    <button onClick={() => saveDuration(exam)}>Lưu thời gian</button>
+                  </span>
+                </label>
                 <label><input type="checkbox" checked={exam.visible}
                   onChange={(e) => patchExam(exam.code, { visible: e.target.checked })} /> Hiện cho học sinh</label>
                 <label><input type="checkbox" checked={exam.mode === 'practice'}
@@ -820,15 +927,15 @@ export default function App() {
                     <div><strong>{counts.alerts}</strong><span>đèn đỏ chờ thầy xác nhận</span></div>
                   </div>
                   <div className="dialog-actions">
-                    <button className="primary" onClick={() => patchExam(exam.code, { sessionOpen: true })}>Mở phiên bài này</button>
+                    <button className="primary" onClick={() => setSessionOpen(exam, true)}>Mở phiên bài này</button>
                     <button onClick={() => {
-                      patchExam(exam.code, { sessionOpen: false })
+                      setSessionOpen(exam, false)
                       setSecurityMsg('Đã đóng phiên cả lớp cho bài này. Học sinh chưa vào sẽ không vào mới được; tiến độ đã làm vẫn giữ nguyên.')
                     }}>Đóng phiên cả lớp</button>
                   </div>
                   <div className="board-wrap">
                     <table className="board-table">
-                      <thead><tr><th>Trạng thái</th><th>Học sinh</th><th>Tiến độ</th><th>Điểm</th><th>Rời trang</th><th>Cảnh báo</th><th>Thầy xử lý</th></tr></thead>
+                      <thead><tr><th>Trạng thái</th><th>Học sinh</th><th>Tiến độ</th><th>Giờ còn lại</th><th>Điểm</th><th>Rời trang</th><th>Cảnh báo</th><th>Thầy xử lý</th></tr></thead>
                       <tbody>
                         {rows.map(({ sid, name, key, p, done, status }) => {
                           const leaves = countLeaves(p.integrityEvents)
@@ -842,6 +949,7 @@ export default function App() {
                                 {(p.locked || p.manualLocked) && ' · Đang khóa'}</td>
                               <td><strong>{name}</strong><br /><span className="muted">{sid}</span></td>
                               <td>{done}/{totalItems} ý</td>
+                              <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 30) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
                               <td>{p.result ? `${p.result.score}/${p.result.total} · ${(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')}` : '—'}</td>
                               <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
                               <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong></>}</td>
@@ -860,6 +968,21 @@ export default function App() {
                 </>
               )
             })()}
+          </section>
+          <section className="panel">
+            <h3>Nhật ký hành động</h3>
+            <p className="muted">Lưu mở/tắt phiên, đổi thời gian, học sinh vào bài, rời/quay lại trang, khóa/mở khóa, nộp bài và hết giờ tự nộp.</p>
+            {actionLog.length === 0 ? <p>Chưa có hành động nào được ghi.</p> : (
+              <ul className="action-log">
+                {actionLog.slice(0, 100).map((e) => (
+                  <li key={e.id}>{fmtTime(e.at)} — <strong>{e.action}</strong>
+                    {e.studentId && ` · Học sinh ${e.studentId}`}
+                    {e.examCode && ` · ${e.examCode}`}
+                    {e.detail && ` · ${e.detail}`}
+                    {` · Người thực hiện: ${e.actor}`}</li>
+                ))}
+              </ul>
+            )}
           </section>
           <section className="panel">
             <h3>Nhật ký rời trang của học sinh</h3>

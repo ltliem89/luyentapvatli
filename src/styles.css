@@ -106,3 +106,10 @@ select { width: 100%; padding: 12px; border: 1px solid #b9c4dd; border-radius: 1
 .status-light.gray { background: #94a3b8; }
 .status-light.done { background: #137333; }
 .board-actions { display: grid; gap: 8px; }
+
+.timer{display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;margin:14px 0;padding:12px;border:2px solid #2563eb;border-radius:14px;background:#eff6ff;color:#1e3a8a}
+.timer strong{font-size:32px;line-height:1;font-variant-numeric:tabular-nums}
+.timer.warning{border-color:#d97706;background:#fffbeb;color:#92400e}
+.timer.danger{border-color:#dc2626;background:#fef2f2;color:#991b1b}
+.action-log{max-height:420px;overflow:auto;padding-left:20px}
+.action-log li{margin:8px 0}
