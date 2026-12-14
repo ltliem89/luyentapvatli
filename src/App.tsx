@@ -34,6 +34,8 @@ interface ProgressState {
   manualLocked: boolean
   alertActive: boolean
   lastAlertAt: string
+  alertScreenshot: string
+  alertQuestionId: number
   enteredAt: string
   unlockedAtLeaveCount: number
   result: { score: number; total: number } | null
@@ -47,7 +49,7 @@ interface ProgressState {
 }
 const emptyProgress = (): ProgressState => ({
   answers: {}, currentQuestionId: 1, scrollY: 0, showBook: false,
-  focusEvents: [], integrityEvents: [], locked: false, manualLocked: false, alertActive: false, lastAlertAt: '', enteredAt: '', unlockedAtLeaveCount: 0,
+  focusEvents: [], integrityEvents: [], locked: false, manualLocked: false, alertActive: false, lastAlertAt: '', alertScreenshot: '', alertQuestionId: 0, enteredAt: '', unlockedAtLeaveCount: 0,
   result: null, startedAt: '', submittedAt: '', submitReason: '', warned5: false, warned1: false,
   savedAt: '', updatedAt: 0,
 })
@@ -176,6 +178,8 @@ export default function App() {
           ...old, integrityEvents: events, locked: old.locked || shouldLock,
           alertActive: leaveTypes.includes(type) ? true : old.alertActive,
           lastAlertAt: leaveTypes.includes(type) ? event.at : old.lastAlertAt,
+          alertScreenshot: leaveTypes.includes(type) ? (latestScreenshot.current || old.alertScreenshot) : old.alertScreenshot,
+          alertQuestionId: leaveTypes.includes(type) ? (old.currentQuestionId || 1) : old.alertQuestionId,
           focusEvents: type === 'leave' || type === 'blur' || type === 'fullscreen-exit'
             ? [...old.focusEvents, { left: fmtTime(event.at) }]
             : type === 'return' || type === 'focus'
@@ -215,6 +219,8 @@ export default function App() {
   const [resetChoice, setResetChoice] = useState<'old' | 'new'>('old')
   const [resetNewPass, setResetNewPass] = useState('')
   const leftAt = useRef<number | null>(null)
+  const latestScreenshot = useRef('')
+  const [zoomShot, setZoomShot] = useState<{ src: string; title: string } | null>(null)
   const awayKind = useRef<IntegrityType | null>(null)
   const [integrityWarning, setIntegrityWarning] = useState('')
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement))
@@ -299,6 +305,31 @@ export default function App() {
     // patchProgress dùng progressKey hiện tại của lượt làm bài này.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, progressKey])
+
+  // Chụp sẵn màn hình bài làm định kỳ để khi rời trang có ảnh ngay lúc đó.
+  // Chỉ chụp trang bài làm này; trình duyệt không chụp được nội dung tab khác.
+  useEffect(() => {
+    if (screen !== 'take' || accountId === teacherId) return
+    let alive = true
+    const capture = async () => {
+      try {
+        const el = document.querySelector('.take-layout') as HTMLElement | null
+        if (!el || document.hidden) return
+        const { default: html2canvas } = await import('html2canvas')
+        const canvas = await html2canvas(el, { scale: 0.45, logging: false, useCORS: true,
+          windowWidth: document.documentElement.clientWidth,
+          height: Math.min(el.scrollHeight, window.innerHeight * 1.6) })
+        const out = document.createElement('canvas')
+        const w = Math.min(900, canvas.width)
+        out.width = w; out.height = Math.round(canvas.height * w / canvas.width)
+        out.getContext('2d')?.drawImage(canvas, 0, 0, out.width, out.height)
+        if (alive) latestScreenshot.current = out.toDataURL('image/jpeg', 0.62)
+      } catch { /* máy không chụp được thì vẫn ghi đèn đỏ và nhật ký */ }
+    }
+    const first = window.setTimeout(capture, 1200)
+    const timer = window.setInterval(capture, 10000)
+    return () => { alive = false; window.clearTimeout(first); window.clearInterval(timer) }
+  }, [screen, accountId, currentCode])
 
   // Kiểm soát gian lận: ghi rời trang/chuyển tab/chuyển ứng dụng/mất tập trung/toàn màn hình.
   // Trình duyệt chỉ biết học sinh rời trang, không biết em sang trang hay ứng dụng nào.
@@ -586,7 +617,7 @@ export default function App() {
     logAction('Xác nhận cảnh báo, tắt đèn đỏ', undefined, key.split('::')[1], key.split('::')[0], teacherId)
     setProgressStore((store) => {
       const old: ProgressState = { ...emptyProgress(), ...store[key] }
-      return { ...store, [key]: { ...old, alertActive: false,
+      return { ...store, [key]: { ...old, alertActive: false, alertScreenshot: '', alertQuestionId: 0,
         integrityEvents: [...old.integrityEvents, { id: `${Date.now()}-ack`, type: 'acknowledged' as IntegrityType,
           at: new Date().toISOString(), detail: 'Thầy đã xem và xác nhận cảnh báo rời trang' }],
         updatedAt: Date.now() } }
@@ -890,7 +921,7 @@ export default function App() {
           ))}
           <section className="panel">
             <h3>Bảng quản lý trực tiếp</h3>
-            <p className="muted">Đèn xanh là đang làm, đèn xám là chưa vào, dấu ✓ là đã nộp. Học sinh mở tab khác hoặc rời trang thì dòng của em sáng đèn đỏ kèm số lần và thời gian; em quay lại đèn đỏ vẫn giữ, thầy bấm xác nhận mới tắt.</p>
+            <p className="muted">Đèn xanh là đang làm, đèn xám là chưa vào, dấu ✓ là đã nộp. Học sinh mở tab khác hoặc rời trang thì dòng của em sáng đèn đỏ kèm số lần và thời gian; em quay lại đèn đỏ vẫn giữ, thầy bấm xác nhận mới tắt. Ảnh kèm theo là màn hình bài làm lúc rời trang; trình duyệt không chụp được nội dung tab khác.</p>
             <label>Bài đang theo dõi
               <select value={boardExamCode || exams[0]?.code || ''} onChange={(e) => setBoardExamCode(e.target.value)}>
                 {exams.map((e) => <option key={e.code} value={e.code}>{e.name} — {e.sessionOpen ? 'phiên đang mở' : 'phiên đang đóng'}</option>)}
@@ -952,7 +983,15 @@ export default function App() {
                               <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 30) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
                               <td>{p.result ? `${p.result.score}/${p.result.total} · ${(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')}` : '—'}</td>
                               <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
-                              <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong></>}</td>
+                              <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong>
+                                <br /><span className="muted">{name} · Câu {p.alertQuestionId || '—'} · Ảnh bài làm lúc rời trang, không phải nội dung tab khác</span>
+                                {p.alertScreenshot
+                                  ? <button className="shot-thumb" onClick={() => setZoomShot({ src: p.alertScreenshot, title: `${name} · Câu ${p.alertQuestionId || '—'} · ${fmtTime(p.lastAlertAt)}` })}>
+                                      <img src={p.alertScreenshot} alt={`Màn hình bài làm của ${name} lúc rời trang`} />
+                                      <span>Bấm xem phóng to</span>
+                                    </button>
+                                  : <><br /><span className="muted">Máy chưa chụp được ảnh, vẫn có đèn đỏ và nhật ký.</span></>}
+                              </>}</td>
                               <td><div className="board-actions">
                                 {p.alertActive && <button className="primary" onClick={() => acknowledgeAlert(key)}>Thầy xác nhận, tắt đèn đỏ</button>}
                                 {(p.locked || p.manualLocked)
@@ -1088,6 +1127,16 @@ export default function App() {
       <footer className="muted center">
         Làm bài cẩn thận, trình bày rõ ràng. Chúc em đạt kết quả tốt!
       </footer>
+      {zoomShot && (
+        <div className="dialog-backdrop" onClick={() => setZoomShot(null)}>
+          <div className="dialog shot-dialog" onClick={(e) => e.stopPropagation()}>
+            <h3>Ảnh bài làm lúc rời trang</h3>
+            <p className="muted">{zoomShot.title}. Đây là màn hình trang làm bài, trình duyệt không chụp được nội dung tab khác.</p>
+            <img className="shot-large" src={zoomShot.src} alt="Ảnh bài làm lúc rời trang phóng to" />
+            <div className="dialog-actions"><button className="primary" onClick={() => setZoomShot(null)}>Đóng ảnh</button></div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
