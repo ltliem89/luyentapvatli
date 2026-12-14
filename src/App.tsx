@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Exam, SampleStudent, initialExams, questions, sampleStudents, totalGraded } from './data'
+import { Exam, SampleStudent, initialExams, questions, sampleStudents, teacherId, totalGraded } from './data'
 import QuestionIllustration from './illustrations'
 
 type Role = 'student' | 'teacher'
@@ -103,13 +103,19 @@ export default function App() {
       alert(role === 'teacher' ? 'Thầy nhập ID và mật khẩu giáo viên nhé.' : 'Em nhập ID và mật khẩu thầy đã cấp nhé.')
       return
     }
+    if (role === 'teacher' && loginId.trim().toLowerCase() !== teacherId) {
+      alert('ID giáo viên chưa đúng. Thầy kiểm tra lại ID đăng nhập nhé.')
+      return
+    }
     if (role === 'teacher' && teacherSecurity.twoFactor && loginCode.trim() !== teacherSecurity.code) {
       alert('Mã 6 số chưa đúng. Thầy nhập lại mã bảo mật của giáo viên nhé.')
       return
     }
-    setUser(role === 'student' && loginId.trim().toLowerCase() === 'demo123'
-      ? 'Học sinh demo'
-      : loginId.trim())
+    setUser(role === 'teacher'
+      ? teacherId
+      : loginId.trim().toLowerCase() === 'demo123'
+        ? 'Học sinh demo'
+        : loginId.trim())
     setScreen(role === 'teacher' ? 'teacher' : 'exams')
   }
   const startExam = (exam: Exam) => { setCurrent(exam); setResult(null); setScreen('take') }
@@ -334,7 +340,7 @@ export default function App() {
       {screen === 'teacher' && (
         <main className="card">
           <h2>Khu vực của giáo viên</h2>
-          <p className="muted">Lớp 10A · Bài ôn tập 20 câu · {totalGraded} ý có điểm. Thầy mở hoặc tắt từng bài, chọn luyện tập hay kiểm tra ở dưới.</p>
+          <p className="muted">ID giáo viên: {teacherId} · Lớp 10A · Bài ôn tập 20 câu · {totalGraded} ý có điểm. Thầy mở hoặc tắt từng bài, chọn luyện tập hay kiểm tra ở dưới.</p>
           <div className="stats">
             <div><strong>32</strong><span>học sinh lớp 10A</span></div>
             <div><strong>{exams.filter((e) => e.visible).length}/{exams.length}</strong><span>bài đang bật</span></div>

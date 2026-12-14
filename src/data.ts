@@ -131,6 +131,9 @@ export const questions: Question[] = [
 export const totalGraded = questions.reduce(
   (sum, q) => sum + q.items.filter((i) => i.kind !== 'text').length, 0)
 
+// ID giáo viên của bản này. Mật khẩu giáo viên không lưu trong mã nguồn.
+export const teacherId = 'liemlt2'
+
 // Học sinh mẫu để xem cách làm. Đây không phải học sinh thật,
 // mật khẩu dưới đây cũng chỉ là mật khẩu mẫu.
 export interface SampleStudent { id: string; name: string; password: string }
