@@ -59,3 +59,29 @@ details { margin-top: 8px; color: #37497a; }
 .dialog { background: #fff; border-radius: 16px; padding: 22px; width: min(480px, 100%); max-height: 90dvh; overflow: auto; }
 .dialog h3 { margin-top: 0; }
 .dialog-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+
+/* Minh họa từng câu: hình hiện tượng, bảng đại lượng, khung 5 bước */
+.illustration { margin: 12px 0; border: 1px solid #dbe3f5; border-radius: 14px; padding: 12px; background: #fbfcff; }
+.illustration svg { display: block; width: 100%; max-width: 560px; height: auto; margin: 0 auto; }
+.illustration figcaption { display: grid; gap: 4px; margin-top: 8px; font-size: 15px; }
+.illus-guide { font-weight: 600; }
+.illus-hint { color: #37497a; }
+.illus-legend { color: #5a6a8c; font-size: 14px; }
+.illus-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: baseline; }
+.dot.blue { background: #2563eb; } .dot.red { background: #dc2626; }
+.dot.orange { background: #ea580c; } .dot.green { background: #16a34a; }
+.illus-table-wrap { overflow-x: auto; margin-top: 10px; }
+.illus-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.illus-table th, .illus-table td { border: 1px solid #dbe3f5; padding: 8px 10px; text-align: left; }
+.illus-table th { background: #eef2fb; }
+.tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.tag.known { background: #dbeafe; color: #1e40af; }
+.tag.need { background: #dcfce7; color: #166534; }
+.steps-frame { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 12px 0 4px; }
+.steps-frame li { background: #eef2fb; border: 1px solid #c7d2f2; color: #27356e; font-weight: 700; border-radius: 999px; padding: 8px 14px; min-height: 44px; display: grid; place-items: center; }
+.illus-note { margin: 6px 0 0; }
+@media (max-width: 760px) {
+  .illustration { padding: 10px; }
+  .illus-table th, .illus-table td { padding: 7px 8px; }
+  .steps-frame li { flex: 1 1 42%; text-align: center; }
+}

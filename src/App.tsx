@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Exam, SampleStudent, initialExams, questions, sampleStudents, totalGraded } from './data'
+import QuestionIllustration from './illustrations'
 
 type Role = 'student' | 'teacher'
 type Screen = 'home' | 'exams' | 'take' | 'result' | 'teacher'
@@ -276,6 +277,7 @@ export default function App() {
               <article key={q.id} id={`cau-${q.id}`} className="question">
                 <p className="part">{q.part}</p>
                 <h3>Câu {q.id}. {q.title}</h3>
+                <QuestionIllustration id={q.id} practice={current.mode === 'practice'} />
                 <p>{q.stem}</p>
                 {q.items.map((item) => (
                   <div key={item.id} className="item">
