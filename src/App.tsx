@@ -531,6 +531,8 @@ export default function App() {
   const [boardExamCode, setBoardExamCode] = useState('')
   const [lastBoardUpdatedAt, setLastBoardUpdatedAt] = useState(() => new Date().toISOString())
   const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({})
+  const [resultImportText, setResultImportText] = useState('')
+  const [resultImportMsg, setResultImportMsg] = useState('')
   const [nowMs, setNowMs] = useState(Date.now())
 
   useEffect(() => { localStorage.setItem('ltvl-exams', JSON.stringify(exams)) }, [exams])
@@ -609,6 +611,12 @@ export default function App() {
       const due = syncOutbox.filter((entry) => entry.nextRetryAt <= now)
       if (!due.length) return
       const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '')
+      if (!apiBase) {
+        // Chưa nối máy chủ chung: tuyệt đối không xóa hàng đợi và không báo đã đồng bộ.
+        // Bài vẫn nằm trên máy học sinh; màn kết quả có nút gửi mã kết quả cho thầy.
+        setSyncMessage('Bài đã lưu trên máy này, chưa gửi được về bảng điểm của thầy. Em bấm “Gửi kết quả cho thầy” ở màn kết quả nhé.')
+        return
+      }
       const doneIds = new Set<string>()
       const failed = new Map<string, SyncEntry>()
       for (const entry of due) {
@@ -643,7 +651,7 @@ export default function App() {
           }
           return next
         })
-        setSyncMessage(apiBase ? 'Đã đồng bộ tiến độ.' : 'Đã lưu tiến độ trên máy này.')
+        setSyncMessage('Đã đồng bộ tiến độ về máy chủ của thầy.')
       }
       if (failed.size) setSyncMessage('Mạng đang yếu. Bài đã lưu trên máy, hệ thống sẽ tự gửi lại sau ít giây.')
     }, 350)
@@ -1059,6 +1067,45 @@ export default function App() {
     // Chỉ tự cập nhật khi thầy đang xem bảng giáo viên.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen])
+  const resultPayload = () => JSON.stringify({
+    kind: 'ltvl-result-v1', studentId: accountId, studentName: user,
+    examCode: currentCode, progress: { ...progress, alertScreenshot: '' },
+  })
+  const copyResultForTeacher = async () => {
+    try {
+      await navigator.clipboard.writeText(resultPayload())
+      setSyncMessage('Đã sao chép mã kết quả. Em gửi mã này cho thầy để thầy đưa vào bảng điểm.')
+    } catch {
+      setSyncMessage('Máy chưa sao chép được. Em bấm “Tải mã kết quả” rồi gửi file cho thầy nhé.')
+    }
+  }
+  const downloadResultForTeacher = () => {
+    const blob = new Blob([resultPayload()], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `ket-qua-${accountId || 'hoc-sinh'}-${currentCode || 'bai'}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+    setSyncMessage('Đã tải mã kết quả. Em gửi file này cho thầy để thầy đưa vào bảng điểm.')
+  }
+  const importResultForTeacher = () => {
+    try {
+      const parsed = JSON.parse(resultImportText) as {
+        kind?: string; studentId?: string; examCode?: string; progress?: ProgressState
+      }
+      if (parsed.kind !== 'ltvl-result-v1' || !parsed.studentId || !parsed.examCode || !parsed.progress?.result) {
+        throw new Error('invalid')
+      }
+      const key = `${parsed.studentId.toLowerCase()}::${parsed.examCode}`
+      setProgressStore((old) => mergeProgressStores(old, { [key]: { ...emptyProgress(), ...parsed.progress } }))
+      setResultImportText('')
+      setResultImportMsg(`Đã nhận kết quả của ${parsed.studentId}: ${parsed.progress.result.score}/${parsed.progress.result.total} ý. Bấm “Cập nhật tiến độ” để xem trên bảng.`)
+      logAction('Nhận mã kết quả học sinh gửi', `${parsed.progress.result.score}/${parsed.progress.result.total} ý`, parsed.examCode, parsed.studentId, teacherId)
+    } catch {
+      setResultImportMsg('Mã kết quả chưa đúng. Thầy dán nguyên mã học sinh gửi rồi bấm nhận lại nhé.')
+    }
+  }
   const patchExam = (code: string, patch: Partial<Exam>) =>
     setExams((list) => list.map((e) => (e.code === code ? { ...e, ...patch } : e)))
   const setSessionOpen = (exam: Exam, open: boolean) => {
@@ -1415,6 +1462,12 @@ export default function App() {
               })}
             </article>
           )) : <p>Đáp án đang được khóa nên em chỉ xem điểm. Thầy sẽ chữa bài và mở đáp án sau.</p>}
+          <p className="muted">Nếu thầy chưa thấy điểm của em trên bảng, em gửi mã kết quả cho thầy. Bài vẫn được giữ trên máy này.</p>
+          <div className="dialog-actions">
+            <button className="primary" onClick={copyResultForTeacher}>Gửi kết quả cho thầy</button>
+            <button onClick={downloadResultForTeacher}>Tải mã kết quả</button>
+          </div>
+          {syncMessage && <p className="ok" role="status">{syncMessage}</p>}
           <button className="primary" onClick={() => setScreen('exams')}>Về danh sách bài</button>
           <button onClick={logout}>Đăng xuất</button>
         </main>
@@ -1470,6 +1523,12 @@ export default function App() {
               <button className="primary" onClick={refreshTeacherBoard}>Cập nhật tiến độ</button>
               <span className="muted">Cập nhật lần cuối: {fmtTime(lastBoardUpdatedAt)} · Tự cập nhật mỗi 3 phút</span>
             </div>
+            <label>Nhận mã kết quả học sinh gửi
+              <textarea value={resultImportText} onChange={(e) => setResultImportText(e.target.value)}
+                placeholder="Dán mã kết quả học sinh gửi vào đây" rows={3} />
+            </label>
+            <button className="primary" onClick={importResultForTeacher}>Nhận kết quả vào bảng</button>
+            {resultImportMsg && <p className="ok" role="status">{resultImportMsg}</p>}
             <p className="muted">Đèn xanh là đang làm, đèn xám là chưa vào, dấu ✓ là đã nộp. Học sinh mở tab khác hoặc rời trang thì dòng của em sáng đèn đỏ kèm số lần và thời gian; em quay lại đèn đỏ vẫn giữ, thầy bấm xác nhận mới tắt. Ảnh kèm theo là màn hình bài làm lúc rời trang; trình duyệt không chụp được nội dung tab khác.</p>
             <label>Bài đang theo dõi
               <select value={boardExamCode || exams[0]?.code || ''} onChange={(e) => setBoardExamCode(e.target.value)}>
