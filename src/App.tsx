@@ -102,12 +102,14 @@ export default function App() {
   const [exams, setExams] = useState<Exam[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('ltvl-exams') ?? '') as Exam[]
+      const migrated = localStorage.getItem('ltvl-exam-defaults-60-10') === '1'
+      if (!migrated) localStorage.setItem('ltvl-exam-defaults-60-10', '1')
       return saved.map((e) => ({
         ...e,
-        maxLeave: e.maxLeave ?? 3,
+        maxLeave: migrated ? (e.maxLeave ?? 10) : Math.max(e.maxLeave ?? 10, 10),
         requireFullscreen: e.requireFullscreen ?? true,
         sessionOpen: e.sessionOpen ?? e.visible,
-        durationMinutes: e.durationMinutes ?? 30,
+        durationMinutes: migrated ? (e.durationMinutes ?? 60) : Math.max(e.durationMinutes ?? 60, 60),
       }))
     } catch { return initialExams }
   })
@@ -163,13 +165,13 @@ export default function App() {
       const old: ProgressState = { ...emptyProgress(), ...store[progressKey] }
       const events = [...old.integrityEvents, event]
       const leaves = countLeaves(events)
-      const maxLeave = current?.maxLeave ?? 3
+      const maxLeave = current?.maxLeave ?? 10
       const shouldLock = current?.mode === 'test' && maxLeave > 0
-        && leaves - (old.unlockedAtLeaveCount ?? 0) > maxLeave && !old.locked
+        && leaves - (old.unlockedAtLeaveCount ?? 0) >= maxLeave && !old.locked
       if (shouldLock) {
         events.push({
           id: `${event.id}-lock`, type: 'locked', at: new Date().toISOString(),
-          detail: `Rời trang ${leaves} lần, vượt mức thầy đặt là ${maxLeave} lần`,
+          detail: `Rời trang ${leaves} lần, đến mức thầy đặt là ${maxLeave} lần thì tạm khóa`,
         })
       }
       return {
@@ -494,7 +496,7 @@ export default function App() {
           updatedAt: Date.now() } }
       })
       logAction(existing?.startedAt && !existing.result ? 'Vào lại bài, giữ nguyên giờ' : 'Vào bài, bắt đầu tính giờ',
-        `Thời gian làm bài ${exam.durationMinutes ?? 30} phút`, exam.code, accountId)
+        `Thời gian làm bài ${exam.durationMinutes ?? 60} phút`, exam.code, accountId)
     }
     if (key && !progressStore[key]) {
       // Chuyển đáp án của bản cũ (chưa tách theo học sinh) vào đúng lượt đầu tiên mở bài.
@@ -531,7 +533,7 @@ export default function App() {
     if (missing > 0 && !confirm(`Còn ${missing} ý chưa làm. Vẫn nộp bài?`)) return
     gradeAndSubmit('manual')
   }
-  const durationMinutes = current?.durationMinutes ?? 30
+  const durationMinutes = current?.durationMinutes ?? 60
   const startedMs = progress.startedAt ? new Date(progress.startedAt).getTime() : 0
   const remainingSec = startedMs ? durationMinutes * 60 - (nowMs - startedMs) / 1000 : durationMinutes * 60
   useEffect(() => {
@@ -564,10 +566,10 @@ export default function App() {
     logAction(open ? 'Mở phiên bài tập' : 'Tắt phiên bài tập', exam.name, exam.code, undefined, teacherId)
   }
   const saveDuration = (exam: Exam) => {
-    const minutes = Math.max(1, Math.min(180, Math.round(Number(durationDrafts[exam.code] ?? exam.durationMinutes ?? 30) || 30)))
+    const minutes = Math.max(1, Math.min(180, Math.round(Number(durationDrafts[exam.code] ?? exam.durationMinutes ?? 60) || 60)))
     patchExam(exam.code, { durationMinutes: minutes })
     setDurationDrafts((old) => ({ ...old, [exam.code]: String(minutes) }))
-    logAction('Đổi thời gian làm bài', `${exam.durationMinutes ?? 30} phút → ${minutes} phút`, exam.code, undefined, teacherId)
+    logAction('Đổi thời gian làm bài', `${exam.durationMinutes ?? 60} phút → ${minutes} phút`, exam.code, undefined, teacherId)
     setSecurityMsg(`Đã lưu thời gian làm bài ${minutes} phút cho bài này. Học sinh đang làm sẽ thấy giờ còn lại đổi theo, không bị tính lại từ đầu.`)
   }
   const enterFullscreen = async () => {
@@ -721,7 +723,7 @@ export default function App() {
               <div>
                 <strong>{exam.name}</strong>
                 <p className="muted">{exam.code} · Lớp {exam.className} · {exam.mode === 'practice' ? 'Luyện tập (mở gợi ý)' : 'Kiểm tra (khóa gợi ý)'}
-                  {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'} · Thời gian làm bài {exam.durationMinutes ?? 30} phút</p>
+                  {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'} · Thời gian làm bài {exam.durationMinutes ?? 60} phút</p>
               </div>
               <button className="primary" onClick={() => startExam(exam)}
                 disabled={!exam.sessionOpen && !progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt}>
@@ -780,7 +782,7 @@ export default function App() {
               {current.trackFocus && (
                 <p className="integrity-count">Rời trang: {countLeaves(progress.integrityEvents)} lần
                   {current.mode === 'test' && current.maxLeave > 0
-                    && ` · Thầy cho phép tối đa ${current.maxLeave} lần, quá số này bài sẽ tạm khóa`}</p>
+                    && ` · Rời trang đến ${current.maxLeave} lần bài sẽ tạm khóa`}</p>
               )}
               {integrityWarning && (
                 <div className="integrity-warning" role="alert">
@@ -829,7 +831,7 @@ export default function App() {
               <div className="overlay" role="alertdialog" aria-modal="true" aria-label="Bài tạm khóa">
                 <div className="dialog">
                   <h3>Bài của em đang tạm khóa</h3>
-                  <p>{progress.manualLocked ? "Thầy đang tạm khóa bài của em." : "Em đã rời trang quá số lần thầy cho phép."} Bài làm và tiến độ của em vẫn được giữ nguyên.</p>
+                  <p>{progress.manualLocked ? "Thầy đang tạm khóa bài của em." : "Em đã rời trang đến số lần thầy đặt."} Bài làm và tiến độ của em vẫn được giữ nguyên.</p>
                   <p className="muted">Em báo thầy mở khóa rồi đăng nhập lại để làm tiếp đúng chỗ cũ nhé.</p>
                   <button onClick={logout}>Đăng xuất</button>
                 </div>
@@ -894,7 +896,7 @@ export default function App() {
                   onChange={(e) => setSessionOpen(exam, e.target.checked)} /> Mở phiên cho học sinh vào làm</label>
                 <label>Thời gian làm bài (phút)
                   <span className="pass-row">
-                    <input type="number" min={1} max={180} value={durationDrafts[exam.code] ?? String(exam.durationMinutes ?? 30)}
+                    <input type="number" min={1} max={180} value={durationDrafts[exam.code] ?? String(exam.durationMinutes ?? 60)}
                       onChange={(e) => setDurationDrafts((old) => ({ ...old, [exam.code]: e.target.value }))} />
                     <button onClick={() => saveDuration(exam)}>Lưu thời gian</button>
                   </span>
@@ -909,7 +911,7 @@ export default function App() {
                   onChange={(e) => patchExam(exam.code, { trackFocus: e.target.checked })} /> Ghi nhận rời trang, chuyển tab, chuyển ứng dụng</label>
                 <label><input type="checkbox" checked={exam.requireFullscreen}
                   onChange={(e) => patchExam(exam.code, { requireFullscreen: e.target.checked })} /> Bài kiểm tra yêu cầu toàn màn hình</label>
-                <label>Số lần rời trang tối đa trước khi tạm khóa (0 là không khóa)
+                <label>Rời trang đến số lần này thì tạm khóa (0 là không khóa)
                   <input type="number" min={0} max={20} value={exam.maxLeave}
                     onChange={(e) => patchExam(exam.code, {
                       maxLeave: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
@@ -980,7 +982,7 @@ export default function App() {
                                 {(p.locked || p.manualLocked) && ' · Đang khóa'}</td>
                               <td><strong>{name}</strong><br /><span className="muted">{sid}</span></td>
                               <td>{done}/{totalItems} ý</td>
-                              <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 30) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
+                              <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 60) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
                               <td>{p.result ? `${p.result.score}/${p.result.total} · ${(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')}` : '—'}</td>
                               <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
                               <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong>
