@@ -256,6 +256,7 @@ export default function App() {
         requireFullscreen: e.requireFullscreen ?? true,
         sessionOpen: e.sessionOpen ?? e.visible,
         durationMinutes: migrated ? (e.durationMinutes ?? 45) : 45,
+        showAnswers: e.showAnswers ?? false,
       }))
     } catch { return initialExams }
   })
@@ -1042,7 +1043,7 @@ export default function App() {
     try {
       const savedExams = JSON.parse(localStorage.getItem('ltvl-exams') ?? '') as Exam[]
       if (Array.isArray(savedExams) && savedExams.length) {
-        setExams(savedExams.map((e) => ({ ...e, maxLeave: 0, durationMinutes: e.durationMinutes ?? 45 })))
+        setExams(savedExams.map((e) => ({ ...e, maxLeave: 0, durationMinutes: e.durationMinutes ?? 45, showAnswers: e.showAnswers ?? false })))
       }
     } catch { /* giữ danh mục bài hiện tại */ }
     setLastBoardUpdatedAt(new Date().toISOString())
@@ -1060,6 +1061,13 @@ export default function App() {
   const setSessionOpen = (exam: Exam, open: boolean) => {
     patchExam(exam.code, { sessionOpen: open })
     logAction(open ? 'Mở phiên bài tập' : 'Tắt phiên bài tập', exam.name, exam.code, undefined, teacherId)
+  }
+  const setShowAnswers = (exam: Exam, open: boolean) => {
+    patchExam(exam.code, { showAnswers: open })
+    logAction(open ? 'Mở xem đáp án' : 'Khóa xem đáp án', exam.name, exam.code, undefined, teacherId)
+    setSecurityMsg(open
+      ? 'Đã mở xem đáp án cho bài này. Học sinh nộp xong sẽ xem được đáp án đúng và gợi ý chữa bài.'
+      : 'Đã khóa xem đáp án cho bài này. Học sinh nộp xong chỉ xem điểm.')
   }
   const saveDuration = (exam: Exam) => {
     const minutes = Math.max(1, Math.min(180, Math.round(Number(durationDrafts[exam.code] ?? exam.durationMinutes ?? 45) || 45)))
@@ -1384,7 +1392,7 @@ export default function App() {
         <main className="card">
           <h2>Kết quả: {result.score}/{result.total} ý = {(result.score * 10 / result.total).toFixed(1).replace('.', ',')} điểm</h2>
           <p className="muted">{user} · {current.name} · Rời trang làm bài: {focusEvents.length} lần</p>
-          {current.mode === 'practice' ? questions.map((q) => (
+          {current.showAnswers ? questions.map((q) => (
             <article key={q.id} className="question">
               <h3>Câu {q.id}. {q.title}</h3>
               {q.items.map((item) => {
@@ -1399,7 +1407,7 @@ export default function App() {
                 )
               })}
             </article>
-          )) : <p>Đây là bài kiểm tra nên em chỉ xem điểm. Thầy sẽ chữa bài và công bố đáp án sau.</p>}
+          )) : <p>Đáp án đang được khóa nên em chỉ xem điểm. Thầy sẽ chữa bài và mở đáp án sau.</p>}
           <button className="primary" onClick={() => setScreen('exams')}>Về danh sách bài</button>
           <button onClick={logout}>Đăng xuất</button>
         </main>
@@ -1441,6 +1449,10 @@ export default function App() {
                 <label><input type="checkbox" checked={exam.requireFullscreen}
                   onChange={(e) => patchExam(exam.code, { requireFullscreen: e.target.checked })} /> Bài kiểm tra yêu cầu toàn màn hình</label>
                 <p className="muted">Chuyển màn hình/tab chỉ cảnh báo học sinh và báo đèn đỏ cho thầy, không khóa bài.</p>
+                <p className="muted">Xem đáp án sau khi nộp: <strong>{exam.showAnswers ? 'Đang mở' : 'Đang khóa (mặc định)'}</strong>. Khi khóa, học sinh nộp xong chỉ thấy điểm.</p>
+                <button className={exam.showAnswers ? '' : 'primary'} onClick={() => setShowAnswers(exam, !exam.showAnswers)}>
+                  {exam.showAnswers ? 'Khóa xem đáp án bài này' : 'Mở xem đáp án bài này'}
+                </button>
                 <button onClick={() => { setRole('student'); startExam(exam) }}>Xem như học sinh</button>
               </div>
             </article>

@@ -27,11 +27,12 @@ export interface Exam {
   requireFullscreen: boolean
   sessionOpen: boolean
   durationMinutes: number
+  showAnswers: boolean
 }
 
 export const initialExams: Exam[] = [
-  { code: 'VL10-CHK1-ONTAP-01', name: 'Ôn tập kiểm tra Cuối học kỳ 1 — Vật lí 10', className: '10A', visible: true, mode: 'practice', allowBook: true, trackFocus: true, maxLeave: 0, requireFullscreen: true, sessionOpen: true, durationMinutes: 45 },
-  { code: 'VL10-MAU-02', name: 'Bài kiểm tra thứ hai (chưa mở cho học sinh)', className: '10A', visible: false, mode: 'test', allowBook: false, trackFocus: true, maxLeave: 0, requireFullscreen: true, sessionOpen: false, durationMinutes: 45 },
+  { code: 'VL10-CHK1-ONTAP-01', name: 'Ôn tập kiểm tra Cuối học kỳ 1 — Vật lí 10', className: '10A', visible: true, mode: 'practice', allowBook: true, trackFocus: true, maxLeave: 0, requireFullscreen: true, sessionOpen: true, durationMinutes: 45, showAnswers: false },
+  { code: 'VL10-MAU-02', name: 'Bài kiểm tra thứ hai (chưa mở cho học sinh)', className: '10A', visible: false, mode: 'test', allowBook: false, trackFocus: true, maxLeave: 0, requireFullscreen: true, sessionOpen: false, durationMinutes: 45, showAnswers: false },
 ]
 
 const c = (id: string, label: string, options: string[], answer: string, hint: string): Item =>
