@@ -148,3 +148,6 @@ select { width: 100%; padding: 12px; border: 1px solid #b9c4dd; border-radius: 1
 .sync-status { margin: 6px 0; font-weight: 700; }
 .sync-status.done { color: #137333; }
 .sync-status.waiting { color: #92400e; }
+
+
+.board-refresh-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }

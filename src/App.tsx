@@ -523,6 +523,7 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement))
   const [fullscreenUnsupported, setFullscreenUnsupported] = useState(false)
   const [boardExamCode, setBoardExamCode] = useState('')
+  const [lastBoardUpdatedAt, setLastBoardUpdatedAt] = useState(() => new Date().toISOString())
   const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({})
   const [nowMs, setNowMs] = useState(Date.now())
 
@@ -1033,6 +1034,27 @@ export default function App() {
     // Chỉ chạy theo đồng hồ đếm ngược của lượt bài hiện tại.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nowMs, screen, current?.code, progress.startedAt, progress.result, remainingSec])
+  const refreshTeacherBoard = () => {
+    const incomingProgress = loadProgressStore()
+    setProgressStore((old) => mergeProgressStores(old, incomingProgress))
+    setActionLog(readJson<ActionLogEntry[]>('ltvl-action-log-v1', []))
+    setActiveSessions(readActiveSessions())
+    try {
+      const savedExams = JSON.parse(localStorage.getItem('ltvl-exams') ?? '') as Exam[]
+      if (Array.isArray(savedExams) && savedExams.length) {
+        setExams(savedExams.map((e) => ({ ...e, maxLeave: 0, durationMinutes: e.durationMinutes ?? 45 })))
+      }
+    } catch { /* giữ danh mục bài hiện tại */ }
+    setLastBoardUpdatedAt(new Date().toISOString())
+  }
+  useEffect(() => {
+    if (screen !== 'teacher') return
+    refreshTeacherBoard()
+    const timer = window.setInterval(refreshTeacherBoard, 3 * 60 * 1000)
+    return () => window.clearInterval(timer)
+    // Chỉ tự cập nhật khi thầy đang xem bảng giáo viên.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen])
   const patchExam = (code: string, patch: Partial<Exam>) =>
     setExams((list) => list.map((e) => (e.code === code ? { ...e, ...patch } : e)))
   const setSessionOpen = (exam: Exam, open: boolean) => {
@@ -1425,6 +1447,10 @@ export default function App() {
           ))}
           <section className="panel">
             <h3>Bảng quản lý trực tiếp</h3>
+            <div className="board-refresh-row">
+              <button className="primary" onClick={refreshTeacherBoard}>Cập nhật tiến độ</button>
+              <span className="muted">Cập nhật lần cuối: {fmtTime(lastBoardUpdatedAt)} · Tự cập nhật mỗi 3 phút</span>
+            </div>
             <p className="muted">Đèn xanh là đang làm, đèn xám là chưa vào, dấu ✓ là đã nộp. Học sinh mở tab khác hoặc rời trang thì dòng của em sáng đèn đỏ kèm số lần và thời gian; em quay lại đèn đỏ vẫn giữ, thầy bấm xác nhận mới tắt. Ảnh kèm theo là màn hình bài làm lúc rời trang; trình duyệt không chụp được nội dung tab khác.</p>
             <label>Bài đang theo dõi
               <select value={boardExamCode || exams[0]?.code || ''} onChange={(e) => setBoardExamCode(e.target.value)}>
