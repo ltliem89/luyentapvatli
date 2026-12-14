@@ -118,3 +118,33 @@ select { width: 100%; padding: 12px; border: 1px solid #b9c4dd; border-radius: 1
 .shot-thumb img{width:200px;max-width:100%;height:auto;border-radius:8px;display:block}
 .shot-dialog{width:min(960px,100%)}
 .shot-large{width:100%;height:auto;border:1px solid #dbe3f5;border-radius:12px}
+
+
+/* Ô điền số đơn giản cho học sinh */
+.number-answer { margin-top: 6px; }
+.number-input-wrap { display: flex; align-items: stretch; width: 100%; border: 1px solid #b9c4dd; border-radius: 10px; overflow: hidden; background: #fff; }
+.number-input-wrap:focus-within { border-color: #2b50c8; box-shadow: 0 0 0 3px rgba(43,80,200,.16); }
+.number-input-wrap.invalid { border-color: #d97706; background: #fffbeb; }
+.number-input-wrap input { flex: 1; min-width: 0; width: auto; margin: 0; border: 0; border-radius: 0; outline: none; font-size: 18px; padding: 13px; }
+.number-unit { display: grid; place-items: center; min-width: 58px; padding: 0 14px; background: #eef2fb; color: #27356e; font-weight: 800; border-left: 1px solid #dbe3f5; }
+.number-help, .number-error { margin: 6px 2px 0; font-size: 15px; }
+.number-help { color: #5a6a8c; }
+.number-error { color: #92400e; font-weight: 600; }
+
+
+/* Bảo vệ phiên đăng nhập học sinh */
+.session-alert { background: #fef3c7; border: 1px solid #f59e0b; color: #78350f; border-radius: 12px; padding: 12px 14px; font-weight: 600; }
+.session-table { min-width: 900px; }
+.session-inactive { color: #64748b; background: #f8fafc; }
+
+
+/* Thống kê từng ý theo 4 lựa chọn */
+.item-stats-table { min-width: 980px; }
+.option-count { padding: 3px 0; }
+.correct-option { color: #137333; }
+
+
+/* Trạng thái tự lưu/đồng bộ tiến độ */
+.sync-status { margin: 6px 0; font-weight: 700; }
+.sync-status.done { color: #137333; }
+.sync-status.waiting { color: #92400e; }

@@ -30,14 +30,57 @@ export interface Exam {
 }
 
 export const initialExams: Exam[] = [
-  { code: 'VL10-CHK1-ONTAP-01', name: 'Ôn tập kiểm tra Cuối học kỳ 1 — Vật lí 10', className: '10A', visible: true, mode: 'practice', allowBook: true, trackFocus: true, maxLeave: 10, requireFullscreen: true, sessionOpen: true, durationMinutes: 60 },
-  { code: 'VL10-MAU-02', name: 'Bài kiểm tra thứ hai (chưa mở cho học sinh)', className: '10A', visible: false, mode: 'test', allowBook: false, trackFocus: true, maxLeave: 10, requireFullscreen: true, sessionOpen: false, durationMinutes: 60 },
+  { code: 'VL10-CHK1-ONTAP-01', name: 'Ôn tập kiểm tra Cuối học kỳ 1 — Vật lí 10', className: '10A', visible: true, mode: 'practice', allowBook: true, trackFocus: true, maxLeave: 0, requireFullscreen: true, sessionOpen: true, durationMinutes: 45 },
+  { code: 'VL10-MAU-02', name: 'Bài kiểm tra thứ hai (chưa mở cho học sinh)', className: '10A', visible: false, mode: 'test', allowBook: false, trackFocus: true, maxLeave: 0, requireFullscreen: true, sessionOpen: false, durationMinutes: 45 },
 ]
 
 const c = (id: string, label: string, options: string[], answer: string, hint: string): Item =>
   ({ id, label, kind: 'choice', options, answer, hint })
-const n = (id: string, label: string, answer: string, accept: string[], hint: string): Item =>
-  ({ id, label, kind: 'number', answer, accept, hint })
+const numericDistractors: Record<string, string[]> = {
+  '5.1': ['80', '100', '140'],
+  '5.2': ['20', '100', '120'],
+  '5.3': ['2', '4', '8'],
+  '5.4': ['1', '3', '4'],
+  '6.1': ['2', '5', '15'],
+  '6.2': ['24', '40', '80'],
+  '7.1': ['4', '6,7', '10'],
+  '8.1': ['8', '10', '15'],
+  '9.1': ['24', '60', '96'],
+  '10.1': ['20', '32', '64'],
+  '11.1': ['10', '21', '25'],
+  '11.2': ['7', '60', '77'],
+  '12.1': ['7', '17', '60'],
+  '12.2': ['2', '10', '100'],
+  '19a': ['6', '7,5', '12'],
+  '19b': ['9', '18', '54'],
+  '20.1': ['2,5', '20', '30'],
+  '20.2': ['25', '43,3', '100'],
+  '20.3': ['25', '50', '86,6'],
+}
+const unitFromLabel = (label: string) =>
+  (label.match(/\(([^)]*)\)\s*$/)?.[1] ?? '').split(',')[0].trim()
+// Ý điền số được chuyển thành 4 lựa chọn để thống kê từng ý.
+// Đáp án số cũ trong tiến độ vẫn được đối chiếu tương đương khi chấm/hiển thị lựa chọn.
+const n = (id: string, label: string, answer: string, accept: string[], hint: string): Item => {
+  const unit = unitFromLabel(label)
+  const display = (value: string) => unit ? `${value} ${unit}` : value
+  const values = [answer, ...(numericDistractors[id] ?? [])]
+  const unique = [...new Set(values)].slice(0, 4)
+  // Vị trí đáp án đúng thay đổi theo mã ý, không cố định một chữ cái.
+  const correctIndex = [...id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % unique.length
+  const ordered = [...unique]
+  ordered.splice(ordered.indexOf(answer), 1)
+  ordered.splice(correctIndex, 0, answer)
+  return {
+    id,
+    label: label.replace(/\s*=\s*\?\s*(\([^)]*\))?\s*$/, '').replace(/\?\s*(\([^)]*\))?\s*$/, '').trim(),
+    kind: 'choice',
+    options: ordered.map(display),
+    answer: display(answer),
+    accept: [...accept, answer, display(answer)],
+    hint,
+  }
+}
 const tf = (id: string, label: string, answer: string, hint: string): Item =>
   ({ id, label, kind: 'truefalse', options: ['Đúng', 'Sai'], answer, hint })
 

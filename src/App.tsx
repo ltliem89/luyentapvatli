@@ -4,7 +4,8 @@ import QuestionIllustration from './illustrations'
 
 type Role = 'student' | 'teacher'
 type Screen = 'home' | 'exams' | 'take' | 'result' | 'teacher'
-interface SessionState { role: Role; accountId: string; user: string; loginId: string; screen: Screen; currentCode: string }
+interface SessionState { role: Role; accountId: string; user: string; loginId: string; screen: Screen; currentCode: string; sessionId?: string; expiresAt?: number }
+interface ActiveSession { sessionId: string; accountId: string; user: string; startedAt: number; lastSeenAt: number; expiresAt: number; examCode: string; screen: Screen; status: 'active' | 'revoked' | 'expired'; deviceLabel: string }
 type IntegrityType = 'leave' | 'return' | 'blur' | 'focus' | 'fullscreen-exit' | 'fullscreen-enter'
   | 'copy' | 'cut' | 'paste' | 'contextmenu' | 'shortcut' | 'print' | 'locked' | 'unlocked' | 'acknowledged'
 interface IntegrityEvent {
@@ -46,13 +47,28 @@ interface ProgressState {
   warned1: boolean
   savedAt: string
   updatedAt: number
+  revision?: number
+  syncStatus?: 'saved' | 'queued' | 'syncing' | 'synced' | 'offline' | 'error'
+  lastSyncedAt?: string
+  submissionId?: string
+  submittedRevision?: number
 }
 const emptyProgress = (): ProgressState => ({
   answers: {}, currentQuestionId: 1, scrollY: 0, showBook: false,
   focusEvents: [], integrityEvents: [], locked: false, manualLocked: false, alertActive: false, lastAlertAt: '', alertScreenshot: '', alertQuestionId: 0, enteredAt: '', unlockedAtLeaveCount: 0,
   result: null, startedAt: '', submittedAt: '', submitReason: '', warned5: false, warned1: false,
-  savedAt: '', updatedAt: 0,
+  savedAt: '', updatedAt: 0, revision: 0, syncStatus: 'saved', lastSyncedAt: '', submissionId: '', submittedRevision: 0,
 })
+interface SyncEntry {
+  id: string
+  key: string
+  revision: number
+  type: 'progress' | 'submit'
+  payload: ProgressState
+  createdAt: number
+  attempts: number
+  nextRetryAt: number
+}
 const integrityLabels: Record<IntegrityType, string> = {
   leave: 'Rời trang / chuyển tab', return: 'Quay lại trang làm bài',
   blur: 'Mất tập trung / chuyển ứng dụng', focus: 'Quay lại cửa sổ làm bài',
@@ -79,16 +95,142 @@ function readJson<T>(key: string, fallback: T): T {
 const restoredSession = readJson<SessionState | null>('ltvl-session-v1', null)
 const validSession = restoredSession?.accountId && restoredSession.user ? restoredSession : null
 
+const PROGRESS_KEYS = ['ltvl-progress-v1', 'ltvl-progress-v2']
+function mergeProgressStores(...stores: Record<string, ProgressState>[]) {
+  const merged: Record<string, ProgressState> = {}
+  for (const store of stores) {
+    for (const [key, value] of Object.entries(store ?? {})) {
+      const old = merged[key]
+      const oldScore = (old?.revision ?? 0) * 1e15 + (old?.updatedAt ?? 0)
+      const nextScore = (value?.revision ?? 0) * 1e15 + (value?.updatedAt ?? 0)
+      if (!old || nextScore >= oldScore) merged[key] = { ...emptyProgress(), ...value }
+    }
+  }
+  return merged
+}
+function loadProgressStore() {
+  const v1 = readJson<Record<string, ProgressState>>('ltvl-progress-v1', {})
+  const v2 = readJson<Record<string, ProgressState>>('ltvl-progress-v2', {})
+  const backup = readJson<Record<string, ProgressState>>('ltvl-progress-backup-v1', {})
+  const merged = mergeProgressStores(backup, v1, v2)
+  try {
+    // Giữ bản sao trước khi bản mới ghi đè, để tải phiên bản mới không mất tiến độ.
+    if (Object.keys(merged).length && !localStorage.getItem('ltvl-progress-backup-v1')) {
+      localStorage.setItem('ltvl-progress-backup-v1', JSON.stringify(merged))
+    }
+    localStorage.setItem('ltvl-progress-v1', JSON.stringify(merged))
+    localStorage.setItem('ltvl-progress-v2', JSON.stringify(merged))
+  } catch { /* vẫn dùng tiến độ trong bộ nhớ */ }
+  for (const value of Object.values(merged)) value.locked = false
+  return merged
+}
+const SESSION_TTL_MS = 3 * 60 * 60 * 1000
+const SESSION_STALE_MS = 20 * 1000
+const ACTIVE_SESSIONS_KEY = 'ltvl-active-sessions-v1'
+const SESSION_TOKEN_KEY = 'ltvl-session-token-v1'
+function readActiveSessions(): Record<string, ActiveSession> {
+  return readJson<Record<string, ActiveSession>>(ACTIVE_SESSIONS_KEY, {})
+}
+function writeActiveSessions(next: Record<string, ActiveSession>) {
+  localStorage.setItem(ACTIVE_SESSIONS_KEY, JSON.stringify(next))
+}
+function newSessionId() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+}
+function deviceLabel() {
+  return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'Điện thoại/máy tính bảng' : 'Máy tính'
+}
 const textbookUrl = import.meta.env.VITE_TEXTBOOK_URL as string | undefined
 
 function normalize(s: string) {
   return s.trim().toLowerCase().replace(/\s+/g, ' ')
 }
+const unitFromLabel = (label: string) => {
+  const inside = label.match(/\(([^)]*)\)\s*$/)?.[1] ?? ''
+  return inside.split(',')[0].trim()
+}
+function parseNumericCandidates(raw: string): number[] {
+  let value = raw.trim().toLowerCase()
+    .replace(/[−–—]/g, '-').replace(/²/g, '2').replace(/³/g, '3')
+    .replace(/\s+/g, '')
+  if (!value) return []
+  value = value.replace(/(vềphíađông|phíađông|vềphíatây|phíatây|đông|tây)$/u, '')
+  value = value.replace(/(m\/s2|m\/s|km\/h|n|m|s)$/u, '')
+  if (!value) return []
+  const fraction = value.match(/^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\/([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))$/)
+  if (fraction) {
+    const a = Number(fraction[1].replace(',', '.'))
+    const b = Number(fraction[2].replace(',', '.'))
+    return b === 0 ? [] : [a / b]
+  }
+  if (!/^[+-]?[\d.,]+$/.test(value)) return []
+  const sign = value.startsWith('-') ? -1 : 1
+  const body = value.replace(/^[+-]/, '')
+  if (!/\d/.test(body)) return []
+  const candidates = new Set<number>()
+  const add = (text: string) => {
+    const num = Number(text)
+    if (Number.isFinite(num)) candidates.add(sign * num)
+  }
+  const hasDot = body.includes('.')
+  const hasComma = body.includes(',')
+  if (hasDot && hasComma) {
+    const decimalSep = body.lastIndexOf('.') > body.lastIndexOf(',') ? '.' : ','
+    const thousandSep = decimalSep === '.' ? ',' : '.'
+    const parts = body.split(decimalSep)
+    if (parts.length !== 2) return []
+    const wholeGroups = parts[0].split(thousandSep)
+    if (wholeGroups.some((g, i) => !/^\d+$/.test(g) || (i > 0 && g.length !== 3))) return []
+    if (!/^\d*$/.test(parts[1])) return []
+    add(`${wholeGroups.join('')}.${parts[1] || '0'}`)
+  } else if (hasDot || hasComma) {
+    const sep = hasDot ? '.' : ','
+    const parts = body.split(sep)
+    if (parts.some((g) => g !== '' && !/^\d+$/.test(g))) return []
+    if (parts.length === 2) {
+      // 2,5 và 2.5 đều là số thập phân; 2.000/2,000 còn có thể là hai nghìn.
+      add(`${parts[0] || '0'}.${parts[1] || '0'}`)
+      if (parts[1].length === 3 && parts[0] && parts[0] !== '0') add(parts.join(''))
+    } else {
+      // Dấu ngăn hàng nghìn lặp lại, ví dụ 1.234.567 hoặc 1,234,567.
+      if (parts[0] && parts.slice(1).every((g) => g.length === 3)) add(parts.join(''))
+      else return []
+    }
+  } else {
+    add(body)
+  }
+  return [...candidates]
+}
+function numericAnswerState(raw: string): 'empty' | 'partial' | 'valid' | 'invalid' {
+  const value = raw.trim()
+  if (!value) return 'empty'
+  if (/^[+-]?$/.test(value) || /^[+-]?(?:\d+[.,]?|[.,])$/.test(value)) return 'partial'
+  return parseNumericCandidates(value).length ? 'valid' : 'invalid'
+}
+function formatNumericPreview(raw: string, unit: string) {
+  const candidates = parseNumericCandidates(raw)
+  if (!candidates.length) return ''
+  const value = candidates[0]
+  const text = Number.isInteger(value) ? String(value) : String(value).replace('.', ',')
+  return unit ? `${text} ${unit}` : text
+}
 function isCorrect(given: string, answer: string, accept?: string[]) {
   const g = normalize(given)
   if (!g) return false
-  const all = [answer, ...(accept ?? [])].map(normalize)
-  return all.includes(g)
+  const expected = [answer, ...(accept ?? [])]
+  if (expected.map(normalize).includes(g)) return true
+  const givenNums = parseNumericCandidates(given)
+  if (!givenNums.length) return false
+  return expected.some((item) => {
+    const expectedNums = parseNumericCandidates(item)
+    if (!expectedNums.length) return false
+    const decimalPlaces = item.match(/[.,](\d+)/)?.[1].length ?? 0
+    const tolerance = decimalPlaces
+      ? Math.max(0.5 * 10 ** -decimalPlaces, 1e-9)
+      : 1e-9
+    return givenNums.some((givenNum) => expectedNums.some((expectedNum) =>
+      Math.abs(givenNum - expectedNum) <= tolerance + Math.abs(expectedNum) * 1e-9))
+  })
 }
 
 export default function App() {
@@ -97,19 +239,23 @@ export default function App() {
   const [user, setUser] = useState(validSession?.user ?? '')
   const [accountId, setAccountId] = useState(validSession?.accountId ?? '')
   const [loginId, setLoginId] = useState(validSession?.loginId ?? '')
+  const [sessionId, setSessionId] = useState(() => sessionStorage.getItem(SESSION_TOKEN_KEY) ?? validSession?.sessionId ?? '')
+  const [sessionExpiresAt, setSessionExpiresAt] = useState(validSession?.expiresAt ?? 0)
+  const [activeSessions, setActiveSessions] = useState<Record<string, ActiveSession>>(() => readActiveSessions())
+  const [sessionMsg, setSessionMsg] = useState('')
   const [loginPass, setLoginPass] = useState('')
   const [showPass, setShowPass] = useState(false)
   const [exams, setExams] = useState<Exam[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('ltvl-exams') ?? '') as Exam[]
-      const migrated = localStorage.getItem('ltvl-exam-defaults-60-10') === '1'
-      if (!migrated) localStorage.setItem('ltvl-exam-defaults-60-10', '1')
+      const migrated = localStorage.getItem('ltvl-exam-defaults-45-no-lock') === '1'
+      if (!migrated) localStorage.setItem('ltvl-exam-defaults-45-no-lock', '1')
       return saved.map((e) => ({
         ...e,
-        maxLeave: migrated ? (e.maxLeave ?? 10) : Math.max(e.maxLeave ?? 10, 10),
+        maxLeave: 0,
         requireFullscreen: e.requireFullscreen ?? true,
         sessionOpen: e.sessionOpen ?? e.visible,
-        durationMinutes: migrated ? (e.durationMinutes ?? 60) : Math.max(e.durationMinutes ?? 60, 60),
+        durationMinutes: migrated ? (e.durationMinutes ?? 45) : 45,
       }))
     } catch { return initialExams }
   })
@@ -117,7 +263,12 @@ export default function App() {
   const current = exams.find((exam) => exam.code === currentCode) ?? null
   // Tiến độ tách riêng theo tài khoản + bài. Đăng xuất không xóa phần này.
   const [progressStore, setProgressStore] = useState<Record<string, ProgressState>>(
-    () => readJson('ltvl-progress-v1', {}))
+    () => loadProgressStore())
+  const [syncOutbox, setSyncOutbox] = useState<SyncEntry[]>(() => readJson('ltvl-sync-outbox-v1', []))
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+  const [syncMessage, setSyncMessage] = useState('')
+  const instanceId = useRef(newSessionId())
+  const lastProgressBroadcast = useRef('')
   const [actionLog, setActionLog] = useState<ActionLogEntry[]>(() => readJson('ltvl-action-log-v1', []))
   const logAction = (action: string, detail?: string, examCode?: string, studentId?: string, actor?: string) => {
     const entry: ActionLogEntry = {
@@ -135,6 +286,23 @@ export default function App() {
   const showBook = progress.showBook
   const focusEvents = progress.focusEvents
   const result = progress.result
+  const enqueueSync = (key: string, nextProgress: ProgressState, type: SyncEntry['type']) => {
+    const revision = nextProgress.revision ?? 0
+    const id = type === 'submit' && nextProgress.submissionId
+      ? `submit:${nextProgress.submissionId}`
+      : `progress:${key}:${revision}`
+    const entry: SyncEntry = {
+      id, key, revision, type,
+      payload: { ...nextProgress, alertScreenshot: '' },
+      createdAt: Date.now(), attempts: 0, nextRetryAt: 0,
+    }
+    setSyncOutbox((old) => {
+      // Cùng một lần nộp/chỉnh sửa chỉ giữ một mục trong hàng đợi.
+      const without = old.filter((item) => item.id !== id && !(item.key === key && item.type === 'progress' && item.revision < revision))
+      return [...without, entry].slice(-200)
+    })
+    setSyncMessage(navigator.onLine ? 'Đang lưu và đồng bộ…' : 'Mạng đang yếu/mất mạng. Bài đã lưu trên máy, hệ thống sẽ tự gửi lại.')
+  }
   const patchProgress = (patch: Partial<ProgressState> | ((old: ProgressState) => Partial<ProgressState>)) => {
     if (!progressKey) return
     setProgressStore((store) => {
@@ -144,8 +312,17 @@ export default function App() {
     })
   }
   const setAnswers = (next: Record<string, string>) => {
+    if (!progressKey) return
     const d = new Date()
-    patchProgress({ answers: next, savedAt: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` })
+    const nextProgress: ProgressState = {
+      ...progress, answers: next,
+      savedAt: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`,
+      revision: (progress.revision ?? 0) + 1,
+      syncStatus: navigator.onLine ? 'queued' : 'offline',
+      updatedAt: Date.now(),
+    }
+    setProgressStore((store) => ({ ...store, [progressKey]: nextProgress }))
+    enqueueSync(progressKey, nextProgress, 'progress')
   }
   const setShowBook = (next: boolean) => patchProgress({ showBook: next })
   const setFocusEvents = (next: { left: string; back?: string }[] |
@@ -164,20 +341,11 @@ export default function App() {
     setProgressStore((store) => {
       const old: ProgressState = { ...emptyProgress(), ...store[progressKey] }
       const events = [...old.integrityEvents, event]
-      const leaves = countLeaves(events)
-      const maxLeave = current?.maxLeave ?? 10
-      const shouldLock = current?.mode === 'test' && maxLeave > 0
-        && leaves - (old.unlockedAtLeaveCount ?? 0) >= maxLeave && !old.locked
-      if (shouldLock) {
-        events.push({
-          id: `${event.id}-lock`, type: 'locked', at: new Date().toISOString(),
-          detail: `Rời trang ${leaves} lần, đến mức thầy đặt là ${maxLeave} lần thì tạm khóa`,
-        })
-      }
+      // Chuyển màn hình/tab chỉ cảnh báo và báo đèn đỏ, không khóa bài học sinh.
       return {
         ...store,
         [progressKey]: {
-          ...old, integrityEvents: events, locked: old.locked || shouldLock,
+          ...old, integrityEvents: events, locked: false,
           alertActive: leaveTypes.includes(type) ? true : old.alertActive,
           lastAlertAt: leaveTypes.includes(type) ? event.at : old.lastAlertAt,
           alertScreenshot: leaveTypes.includes(type) ? (latestScreenshot.current || old.alertScreenshot) : old.alertScreenshot,
@@ -193,6 +361,133 @@ export default function App() {
       }
     })
   }
+
+  const clearLocalSession = (message: string) => {
+    localStorage.removeItem('ltvl-session-v1')
+    sessionStorage.removeItem(SESSION_TOKEN_KEY)
+    restoredProgressKey.current = ''
+    setSessionId('')
+    setSessionExpiresAt(0)
+    setAccountId('')
+    setUser('')
+    setLoginPass('')
+    setLoginCode('')
+    setCurrentCode('')
+    setRole('student')
+    setScreen('home')
+    setSessionMsg(message)
+  }
+  // Mỗi học sinh chỉ một phiên hoạt động trên trình duyệt/máy dùng chung dữ liệu này.
+  // Tải lại trang giữ nguyên phiên và tiến độ; đăng xuất/ngắt/hết hạn chỉ hủy phiên, không xóa tiến độ.
+  useEffect(() => {
+    if (!accountId || accountId === teacherId) return
+    let stopped = false
+    const validate = () => {
+      if (stopped) return
+      const now = Date.now()
+      const registry = readActiveSessions()
+      const entry = registry[accountId]
+      const tabToken = sessionStorage.getItem(SESSION_TOKEN_KEY) ?? sessionId
+      if (!entry) {
+        // Phiên cũ trước khi có bảo vệ phiên: nhận phiên nếu chưa ai giữ tài khoản.
+        const nextId = tabToken || newSessionId()
+        const expiresAt = sessionExpiresAt > now ? sessionExpiresAt : now + SESSION_TTL_MS
+        const next: ActiveSession = {
+          sessionId: nextId, accountId, user, startedAt: now, lastSeenAt: now,
+          expiresAt, examCode: currentCode, screen, status: 'active', deviceLabel: deviceLabel(),
+        }
+        registry[accountId] = next
+        writeActiveSessions(registry)
+        sessionStorage.setItem(SESSION_TOKEN_KEY, nextId)
+        setSessionId(nextId)
+        setSessionExpiresAt(expiresAt)
+        setActiveSessions(registry)
+        return
+      }
+      if (entry.status === 'revoked' && entry.sessionId === tabToken) {
+        logAction('Phiên bị thầy ngắt', 'Tiến độ vẫn được giữ nguyên', entry.examCode || undefined, accountId)
+        clearLocalSession('Thầy đã ngắt phiên đăng nhập của em. Bài làm và tiến độ vẫn còn nguyên, em đăng nhập lại khi thầy cho phép nhé.')
+        return
+      }
+      if (entry.expiresAt <= now) {
+        if (entry.sessionId === tabToken) {
+          registry[accountId] = { ...entry, status: 'expired', lastSeenAt: now }
+          writeActiveSessions(registry)
+          setActiveSessions(registry)
+          logAction('Phiên đăng nhập hết hạn', 'Tiến độ vẫn được giữ nguyên', entry.examCode || undefined, accountId)
+          clearLocalSession('Phiên đăng nhập của em đã hết hạn. Bài làm và tiến độ vẫn còn nguyên, em đăng nhập lại để làm tiếp nhé.')
+        }
+        return
+      }
+      if (entry.status !== 'active' || entry.sessionId !== tabToken) {
+        if (entry.lastSeenAt > now - SESSION_STALE_MS) {
+          logAction('Phiên trùng bị chặn', 'Tài khoản đang có một phiên hoạt động khác', entry.examCode || undefined, accountId)
+          clearLocalSession('Tài khoản của em đang đăng nhập ở một phiên khác. Em dùng phiên đó hoặc báo thầy ngắt phiên cũ nhé. Tiến độ vẫn còn nguyên.')
+          return
+        }
+        // Phiên cũ đã ngừng gửi tín hiệu: cho phiên hiện tại nhận lại tài khoản.
+        const nextId = tabToken || newSessionId()
+        const expiresAt = now + SESSION_TTL_MS
+        registry[accountId] = {
+          sessionId: nextId, accountId, user, startedAt: now, lastSeenAt: now,
+          expiresAt, examCode: currentCode, screen, status: 'active', deviceLabel: deviceLabel(),
+        }
+        writeActiveSessions(registry)
+        sessionStorage.setItem(SESSION_TOKEN_KEY, nextId)
+        setSessionId(nextId)
+        setSessionExpiresAt(expiresAt)
+        setActiveSessions(registry)
+        return
+      }
+      const next = { ...entry, user, lastSeenAt: now, examCode: currentCode, screen }
+      registry[accountId] = next
+      writeActiveSessions(registry)
+      setActiveSessions(registry)
+      if (!sessionId) setSessionId(entry.sessionId)
+      if (sessionExpiresAt !== entry.expiresAt) setSessionExpiresAt(entry.expiresAt)
+    }
+    validate()
+    const timer = window.setInterval(validate, 5000)
+    const onStorage = (e: StorageEvent) => { if (e.key === ACTIVE_SESSIONS_KEY) validate() }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      window.removeEventListener('storage', onStorage)
+    }
+    // screen/currentCode được ghi vào nhịp phiên để thầy biết học sinh đang ở đâu.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId, sessionId, screen, currentCode, user])
+
+  // Bảng giáo viên luôn đọc phiên mới nhất, kể cả phiên từ tab khác trên cùng máy.
+  useEffect(() => {
+    const refresh = () => {
+      const now = Date.now()
+      const registry = readActiveSessions()
+      let changed = false
+      for (const [id, entry] of Object.entries(registry)) {
+        if (entry.status === 'active' && entry.expiresAt <= now) {
+          registry[id] = { ...entry, status: 'expired' }
+          changed = true
+        }
+        if (entry.status !== 'active' && now - entry.lastSeenAt > 30 * 60 * 1000) {
+          delete registry[id]
+          changed = true
+        }
+      }
+      if (changed) writeActiveSessions(registry)
+      setActiveSessions(registry)
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 3000)
+    const onStorage = (e: StorageEvent) => { if (e.key === ACTIVE_SESSIONS_KEY) refresh() }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
   // Bảo mật mạnh chỉ dành cho giáo viên. Học sinh không cần mã 6 số.
   const [teacherSecurity, setTeacherSecurity] = useState<{ twoFactor: boolean; code: string }>(() => {
     try { return JSON.parse(localStorage.getItem('ltvl-teacher-security') ?? '') }
@@ -234,7 +529,119 @@ export default function App() {
   useEffect(() => { localStorage.setItem('ltvl-exams', JSON.stringify(exams)) }, [exams])
   useEffect(() => { localStorage.setItem('ltvl-teacher-security', JSON.stringify(teacherSecurity)) }, [teacherSecurity])
   useEffect(() => { localStorage.setItem('ltvl-students', JSON.stringify(students)) }, [students])
-  useEffect(() => { localStorage.setItem('ltvl-progress-v1', JSON.stringify(progressStore)) }, [progressStore])
+  useEffect(() => {
+    const text = JSON.stringify(progressStore)
+    try {
+      // Ghi cả khóa cũ và khóa mới để bản cũ/mới đều đọc được tiến độ.
+      for (const key of PROGRESS_KEYS) localStorage.setItem(key, text)
+      localStorage.setItem('ltvl-progress-backup-v1', text)
+    } catch { /* bộ nhớ đầy: vẫn giữ tiến độ trong trang và hàng đợi */ }
+    if (lastProgressBroadcast.current !== text) {
+      lastProgressBroadcast.current = text
+      try {
+        const channel = new BroadcastChannel('ltvl-progress-sync')
+        channel.postMessage({ origin: instanceId.current, store: progressStore })
+        channel.close()
+      } catch { /* trình duyệt cũ dùng sự kiện storage ở dưới */ }
+    }
+  }, [progressStore])
+  useEffect(() => {
+    localStorage.setItem('ltvl-sync-outbox-v1', JSON.stringify(syncOutbox))
+  }, [syncOutbox])
+  // Bảng giáo viên ở tab khác cập nhật ngay khi học sinh chọn đáp án.
+  useEffect(() => {
+    const receive = (incoming: Record<string, ProgressState>) => {
+      setProgressStore((old) => {
+        const merged = mergeProgressStores(old, incoming)
+        lastProgressBroadcast.current = JSON.stringify(merged)
+        return merged
+      })
+    }
+    let channel: BroadcastChannel | null = null
+    try {
+      channel = new BroadcastChannel('ltvl-progress-sync')
+      channel.onmessage = (event) => {
+        if (event.data?.origin !== instanceId.current && event.data?.store) receive(event.data.store)
+      }
+    } catch { channel = null }
+    const onStorage = (e: StorageEvent) => {
+      if ((e.key === 'ltvl-progress-v1' || e.key === 'ltvl-progress-v2') && e.newValue) {
+        try { receive(JSON.parse(e.newValue)) } catch { /* bỏ dữ liệu hỏng */ }
+      }
+      if (e.key === 'ltvl-action-log-v1' && e.newValue) {
+        try { setActionLog(JSON.parse(e.newValue)) } catch { /* bỏ dữ liệu hỏng */ }
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      channel?.close()
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+  // Gửi lại tự động khi mạng yếu. Không có máy chủ thì tiến độ đã lưu chắc trên máy này;
+  // có VITE_API_BASE_URL thì gửi kèm mã chống trùng và thử lại theo thời gian chờ tăng dần.
+  useEffect(() => {
+    const onOnline = () => { setIsOnline(true); setSyncMessage('Mạng đã có lại. Hệ thống đang gửi phần tiến độ còn chờ…') }
+    const onOffline = () => { setIsOnline(false); setSyncMessage('Mạng đang yếu/mất mạng. Bài đã lưu trên máy, hệ thống sẽ tự gửi lại.') }
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+  useEffect(() => {
+    if (!syncOutbox.length) return
+    if (!isOnline) {
+      setSyncMessage('Mạng đang yếu/mất mạng. Bài đã lưu trên máy, hệ thống sẽ tự gửi lại.')
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      const now = Date.now()
+      const due = syncOutbox.filter((entry) => entry.nextRetryAt <= now)
+      if (!due.length) return
+      const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '')
+      const doneIds = new Set<string>()
+      const failed = new Map<string, SyncEntry>()
+      for (const entry of due) {
+        try {
+          if (apiBase) {
+            const response = await fetch(`${apiBase}/progress-sync`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Idempotency-Key': entry.id },
+              body: JSON.stringify(entry),
+            })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          }
+          doneIds.add(entry.id)
+        } catch {
+          const attempts = entry.attempts + 1
+          failed.set(entry.id, {
+            ...entry, attempts,
+            nextRetryAt: Date.now() + Math.min(60000, 2000 * 2 ** Math.min(attempts, 5)),
+          })
+        }
+      }
+      if (cancelled) return
+      setSyncOutbox((old) => old
+        .filter((entry) => !doneIds.has(entry.id))
+        .map((entry) => failed.get(entry.id) ?? entry))
+      if (doneIds.size) {
+        const doneKeys = new Set(due.filter((entry) => doneIds.has(entry.id)).map((entry) => entry.key))
+        setProgressStore((store) => {
+          const next = { ...store }
+          for (const key of doneKeys) {
+            if (next[key]) next[key] = { ...next[key], syncStatus: 'synced', lastSyncedAt: new Date().toISOString() }
+          }
+          return next
+        })
+        setSyncMessage(apiBase ? 'Đã đồng bộ tiến độ.' : 'Đã lưu tiến độ trên máy này.')
+      }
+      if (failed.size) setSyncMessage('Mạng đang yếu. Bài đã lưu trên máy, hệ thống sẽ tự gửi lại sau ít giây.')
+    }, 350)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [syncOutbox, isOnline])
   useEffect(() => { localStorage.setItem('ltvl-action-log-v1', JSON.stringify(actionLog)) }, [actionLog])
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
@@ -242,9 +649,9 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!accountId || !user) return
-    const session: SessionState = { role, accountId, user, loginId, screen, currentCode }
+    const session: SessionState = { role, accountId, user, loginId, screen, currentCode, sessionId, expiresAt: sessionExpiresAt }
     localStorage.setItem('ltvl-session-v1', JSON.stringify(session))
-  }, [role, accountId, user, loginId, screen, currentCode])
+  }, [role, accountId, user, loginId, screen, currentCode, sessionId, sessionExpiresAt])
 
   useEffect(() => {
     if (user && (screen === 'take' || screen === 'result') && !current) setScreen('exams')
@@ -433,6 +840,42 @@ export default function App() {
       return
     }
     const nextAccountId = role === 'teacher' ? teacherId : loginId.trim().toLowerCase()
+    if (role === 'student') {
+      const now = Date.now()
+      const registry = readActiveSessions()
+      const existing = registry[nextAccountId]
+      const tabToken = sessionStorage.getItem(SESSION_TOKEN_KEY) ?? ''
+      const activeElsewhere = existing?.status === 'active'
+        && existing.expiresAt > now
+        && existing.lastSeenAt > now - SESSION_STALE_MS
+        && existing.sessionId !== tabToken
+      if (activeElsewhere) {
+        logAction('Đăng nhập trùng bị chặn',
+          `Tài khoản đang hoạt động từ ${fmtTime(new Date(existing.startedAt).toISOString())}, thấy lần cuối ${fmtTime(new Date(existing.lastSeenAt).toISOString())}`,
+          existing.examCode || undefined, nextAccountId, nextAccountId)
+        setSessionMsg('Tài khoản này đang đăng nhập ở một phiên khác nên chưa vào thêm được. Em dùng phiên đang mở hoặc báo thầy ngắt phiên cũ nhé.')
+        alert('Tài khoản này đang đăng nhập ở một phiên khác. Em dùng phiên đang mở hoặc báo thầy ngắt phiên cũ nhé.')
+        return
+      }
+      const nextSessionId = existing?.sessionId === tabToken && tabToken ? tabToken : newSessionId()
+      const expiresAt = existing?.sessionId === tabToken && existing.expiresAt > now
+        ? existing.expiresAt : now + SESSION_TTL_MS
+      registry[nextAccountId] = {
+        sessionId: nextSessionId, accountId: nextAccountId,
+        user: nextAccountId === 'demo123' ? 'Học sinh demo' : loginId.trim(),
+        startedAt: existing?.sessionId === tabToken ? existing.startedAt : now,
+        lastSeenAt: now, expiresAt, examCode: '', screen: 'exams',
+        status: 'active', deviceLabel: deviceLabel(),
+      }
+      writeActiveSessions(registry)
+      sessionStorage.setItem(SESSION_TOKEN_KEY, nextSessionId)
+      setSessionId(nextSessionId)
+      setSessionExpiresAt(expiresAt)
+      setActiveSessions(registry)
+      setSessionMsg('')
+      logAction('Đăng nhập, tạo phiên hoạt động', `Phiên hết hạn ${fmtTime(new Date(expiresAt).toISOString())}`,
+        undefined, nextAccountId, nextAccountId)
+    }
     setAccountId(nextAccountId)
     setUser(role === 'teacher'
       ? teacherId
@@ -460,15 +903,29 @@ export default function App() {
     }
   }
   const logout = () => {
-    // Chỉ thoát tài khoản. Tiến độ theo học sinh/bài vẫn giữ trên máy.
-    localStorage.removeItem('ltvl-session-v1')
-    restoredProgressKey.current = ''
-    setAccountId('')
-    setUser('')
-    setLoginPass('')
-    setLoginCode('')
-    setCurrentCode('')
-    setScreen('home')
+    // Chỉ hủy phiên đăng nhập. Tiến độ theo học sinh/bài vẫn giữ nguyên.
+    if (accountId && accountId !== teacherId) {
+      const registry = readActiveSessions()
+      const entry = registry[accountId]
+      if (entry?.sessionId === sessionId) {
+        delete registry[accountId]
+        writeActiveSessions(registry)
+        setActiveSessions(registry)
+      }
+      logAction('Đăng xuất, hủy phiên', 'Tiến độ vẫn được giữ nguyên', currentCode || undefined, accountId, accountId)
+    }
+    clearLocalSession('')
+  }
+  const terminateStudentSession = (studentId: string) => {
+    const registry = readActiveSessions()
+    const entry = registry[studentId]
+    if (!entry || entry.status !== 'active') return
+    if (!confirm(`Ngắt phiên đăng nhập của ${entry.user} (${studentId})? Tiến độ của học sinh vẫn được giữ nguyên.`)) return
+    registry[studentId] = { ...entry, status: 'revoked', lastSeenAt: Date.now() }
+    writeActiveSessions(registry)
+    setActiveSessions(registry)
+    logAction('Thầy ngắt phiên học sinh', 'Tiến độ vẫn được giữ nguyên', entry.examCode || undefined, studentId, teacherId)
+    setSecurityMsg(`Đã ngắt phiên của ${entry.user}. Học sinh đăng nhập lại sẽ làm tiếp đúng tiến độ cũ.`)
   }
   const startExam = (exam: Exam) => {
     const key = accountId ? `${accountId.toLowerCase()}::${exam.code}` : ''
@@ -477,7 +934,7 @@ export default function App() {
       alert('Thầy chưa mở phiên làm bài này. Em chờ thầy mở phiên rồi vào nhé.')
       return
     }
-    if (accountId !== teacherId && (existing?.manualLocked || existing?.locked)) {
+    if (accountId !== teacherId && existing?.manualLocked) {
       alert('Bài của em đang tạm khóa. Em báo thầy mở khóa, tiến độ của em vẫn còn nguyên nhé.')
       return
     }
@@ -491,12 +948,15 @@ export default function App() {
           startedAt: retake || !old.startedAt ? nowIso : old.startedAt,
           submittedAt: retake ? '' : old.submittedAt,
           submitReason: retake ? '' : old.submitReason,
+          submissionId: retake ? '' : old.submissionId,
+          submittedRevision: retake ? 0 : old.submittedRevision,
+          syncStatus: retake ? 'saved' : old.syncStatus,
           warned5: retake ? false : old.warned5,
           warned1: retake ? false : old.warned1,
           updatedAt: Date.now() } }
       })
       logAction(existing?.startedAt && !existing.result ? 'Vào lại bài, giữ nguyên giờ' : 'Vào bài, bắt đầu tính giờ',
-        `Thời gian làm bài ${exam.durationMinutes ?? 60} phút`, exam.code, accountId)
+        `Thời gian làm bài ${exam.durationMinutes ?? 45} phút`, exam.code, accountId)
     }
     if (key && !progressStore[key]) {
       // Chuyển đáp án của bản cũ (chưa tách theo học sinh) vào đúng lượt đầu tiên mở bài.
@@ -518,13 +978,27 @@ export default function App() {
     setScreen('take')
   }
   const gradeAndSubmit = (reason: 'manual' | 'timeout') => {
-    if (progress.result) return
+    // Một lượt làm bài chỉ có một mã nộp. Bấm nhiều lần/mạng gửi lại vẫn là cùng một bài nộp.
+    if (progress.result || !progressKey) { if (progress.result) setScreen('result'); return }
     let score = 0
     for (const q of questions) for (const item of q.items) {
       if (item.kind === 'text') continue
       if (isCorrect(answers[item.id] ?? '', item.answer, item.accept)) score++
     }
-    patchProgress({ result: { score, total: totalGraded }, submittedAt: new Date().toISOString(), submitReason: reason })
+    const revision = (progress.revision ?? 0) + 1
+    const nextProgress: ProgressState = {
+      ...progress,
+      result: { score, total: totalGraded },
+      submittedAt: progress.submittedAt || new Date().toISOString(),
+      submitReason: reason,
+      submissionId: progress.submissionId || newSessionId(),
+      submittedRevision: revision,
+      revision,
+      syncStatus: navigator.onLine ? 'queued' : 'offline',
+      updatedAt: Date.now(),
+    }
+    setProgressStore((store) => ({ ...store, [progressKey]: nextProgress }))
+    enqueueSync(progressKey, nextProgress, 'submit')
     logAction(reason === 'timeout' ? 'Hết giờ, tự nộp bài' : 'Nộp bài', `${score}/${totalGraded} ý`)
     setScreen('result')
   }
@@ -533,7 +1007,7 @@ export default function App() {
     if (missing > 0 && !confirm(`Còn ${missing} ý chưa làm. Vẫn nộp bài?`)) return
     gradeAndSubmit('manual')
   }
-  const durationMinutes = current?.durationMinutes ?? 60
+  const durationMinutes = current?.durationMinutes ?? 45
   const startedMs = progress.startedAt ? new Date(progress.startedAt).getTime() : 0
   const remainingSec = startedMs ? durationMinutes * 60 - (nowMs - startedMs) / 1000 : durationMinutes * 60
   useEffect(() => {
@@ -566,10 +1040,10 @@ export default function App() {
     logAction(open ? 'Mở phiên bài tập' : 'Tắt phiên bài tập', exam.name, exam.code, undefined, teacherId)
   }
   const saveDuration = (exam: Exam) => {
-    const minutes = Math.max(1, Math.min(180, Math.round(Number(durationDrafts[exam.code] ?? exam.durationMinutes ?? 60) || 60)))
+    const minutes = Math.max(1, Math.min(180, Math.round(Number(durationDrafts[exam.code] ?? exam.durationMinutes ?? 45) || 45)))
     patchExam(exam.code, { durationMinutes: minutes })
     setDurationDrafts((old) => ({ ...old, [exam.code]: String(minutes) }))
-    logAction('Đổi thời gian làm bài', `${exam.durationMinutes ?? 60} phút → ${minutes} phút`, exam.code, undefined, teacherId)
+    logAction('Đổi thời gian làm bài', `${exam.durationMinutes ?? 45} phút → ${minutes} phút`, exam.code, undefined, teacherId)
     setSecurityMsg(`Đã lưu thời gian làm bài ${minutes} phút cho bài này. Học sinh đang làm sẽ thấy giờ còn lại đổi theo, không bị tính lại từ đầu.`)
   }
   const enterFullscreen = async () => {
@@ -706,6 +1180,7 @@ export default function App() {
                 placeholder="Nhập mã 6 số" autoComplete="one-time-code" />
             </label>
           )}
+          {sessionMsg && <p className="session-alert" role="alert">{sessionMsg}</p>}
           <button className="primary big" onClick={login}>Đăng nhập</button>
           {role === 'teacher'
             ? <p className="muted">Khu vực này chỉ dành cho giáo viên. Thầy đăng nhập để mở bài, xem điểm và cấp lại mật khẩu cho học sinh.</p>
@@ -716,14 +1191,14 @@ export default function App() {
       {screen === 'exams' && (
         <main className="card">
           <h2>Bài kiểm tra của lớp 10A</h2>
-          <p className="muted">Xin chào {user}. Em chọn bài thầy đã mở để làm nhé.</p>
+          <p className="muted">Xin chào {user}. Em chọn bài thầy đã mở để làm nhé.{sessionExpiresAt > 0 && ` Phiên đăng nhập còn hiệu lực đến ${fmtTime(new Date(sessionExpiresAt).toISOString())}.`}</p>
           <button onClick={logout}>Đăng xuất</button>
           {exams.filter((e) => e.visible).map((exam) => (
             <article key={exam.code} className="exam-row">
               <div>
                 <strong>{exam.name}</strong>
                 <p className="muted">{exam.code} · Lớp {exam.className} · {exam.mode === 'practice' ? 'Luyện tập (mở gợi ý)' : 'Kiểm tra (khóa gợi ý)'}
-                  {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'} · Thời gian làm bài {exam.durationMinutes ?? 60} phút</p>
+                  {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'} · Thời gian làm bài {exam.durationMinutes ?? 45} phút</p>
               </div>
               <button className="primary" onClick={() => startExam(exam)}
                 disabled={!exam.sessionOpen && !progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt}>
@@ -779,10 +1254,19 @@ export default function App() {
               <div className="progress"><span style={{ width: `${(answered / totalItems) * 100}%` }} /></div>
               <p className="muted">{answered}/{totalItems} ý ({totalGraded} ý có điểm + 1 câu kết luận thầy đọc riêng)
                 {savedAt && ` · Bài đã được lưu lúc ${savedAt}`}</p>
+              <p className={`sync-status ${!isOnline || syncOutbox.some((entry) => entry.key === progressKey) ? 'waiting' : 'done'}`} role="status" aria-live="polite">
+                {!isOnline
+                  ? 'Mất mạng: bài đã lưu trên máy, hệ thống sẽ tự gửi lại khi có mạng.'
+                  : syncOutbox.some((entry) => entry.key === progressKey)
+                    ? 'Đang lưu và đồng bộ tiến độ…'
+                    : progress.lastSyncedAt
+                      ? `Đã lưu và đồng bộ lúc ${fmtTime(progress.lastSyncedAt)}.`
+                      : 'Tiến độ được tự lưu ngay sau mỗi lựa chọn.'}
+                {syncMessage && ` ${syncMessage}`}
+              </p>
               {current.trackFocus && (
                 <p className="integrity-count">Rời trang: {countLeaves(progress.integrityEvents)} lần
-                  {current.mode === 'test' && current.maxLeave > 0
-                    && ` · Rời trang đến ${current.maxLeave} lần bài sẽ tạm khóa`}</p>
+                  {' · Chuyển màn hình/tab chỉ bị cảnh báo và báo đèn đỏ, bài không bị khóa'}</p>
               )}
               {integrityWarning && (
                 <div className="integrity-warning" role="alert">
@@ -806,19 +1290,42 @@ export default function App() {
                 {q.items.map((item) => (
                   <div key={item.id} className="item">
                     <p>{item.label}</p>
-                    {(item.kind === 'choice' || item.kind === 'truefalse') && item.options?.map((opt) => (
+                    {(item.kind === 'choice' || item.kind === 'truefalse') && item.options?.map((opt, optionIndex) => (
                       <label key={opt} className="option">
-                        <input type="radio" name={item.id} checked={answers[item.id] === opt}
-                          onChange={() => setAnswers({ ...answers, [item.id]: opt })} /> {opt}
+                        <input type="radio" name={item.id}
+                          checked={answers[item.id] === opt || Boolean(answers[item.id] && isCorrect(answers[item.id], opt))}
+                          onChange={() => setAnswers({ ...answers, [item.id]: opt })} />
+                        <strong>{String.fromCharCode(65 + optionIndex)}.</strong> {opt}
                       </label>
                     ))}
-                    {item.kind === 'number' && (
-                      <input inputMode="decimal" placeholder="Điền kết quả, nhớ ghi đơn vị"
-                        value={answers[item.id] ?? ''}
-                        onChange={(e) => setAnswers({ ...answers, [item.id]: e.target.value })} />
-                    )}
+                    {item.kind === 'number' && (() => {
+                      const unit = unitFromLabel(item.label)
+                      const value = answers[item.id] ?? ''
+                      const state = numericAnswerState(value)
+                      const helpId = `number-help-${item.id}`
+                      return (
+                        <div className="number-answer">
+                          <div className={`number-input-wrap ${state === 'invalid' ? 'invalid' : ''}`}>
+                            <input type="text" inputMode="decimal" enterKeyHint="next" autoComplete="off"
+                              aria-label={`Đáp án số${unit ? `, đơn vị ${unit}` : ''}`}
+                              aria-describedby={helpId} aria-invalid={state === 'invalid'}
+                              placeholder="Ví dụ: 2,5"
+                              value={value}
+                              onChange={(e) => setAnswers({ ...answers, [item.id]: e.target.value })} />
+                            {unit && <span className="number-unit" aria-hidden="true">{unit}</span>}
+                          </div>
+                          <p id={helpId} className={state === 'invalid' ? 'number-error' : 'number-help'} role={state === 'invalid' ? 'alert' : undefined}>
+                            {state === 'invalid'
+                              ? 'Em kiểm tra lại cách viết số nhé. Chỉ điền số, ví dụ 2,5 hoặc 2.5; đơn vị đã có sẵn ở bên phải. Đáp án em đã nhập vẫn được giữ nguyên.'
+                              : state === 'valid'
+                                ? `Đã ghi nhận: ${formatNumericPreview(value, unit)}.`
+                                : `Chỉ điền số, dùng dấu phẩy hoặc dấu chấm đều được. Ví dụ: 2,5${unit ? ` ${unit}` : ''}.`}
+                          </p>
+                        </div>
+                      )
+                    })()}
                     {item.kind === 'text' && (
-                      <textarea rows={2} value={answers[item.id] ?? ''}
+                      <textarea rows={2} placeholder="Ví dụ: Sau 6 s ô tô đạt 9 m/s và đi được 27 m." value={answers[item.id] ?? ''}
                         onChange={(e) => setAnswers({ ...answers, [item.id]: e.target.value })} />
                     )}
                     {current.mode === 'practice' && <details><summary>Gợi ý cách làm</summary><p>{item.hint}</p></details>}
@@ -826,18 +1333,18 @@ export default function App() {
                 ))}
               </article>
             ))}
-            <button className="primary big" onClick={submit} disabled={progress.locked || progress.manualLocked}>Nộp bài</button>
-            {(progress.locked || progress.manualLocked) && accountId !== teacherId && (
+            <button className="primary big" onClick={submit} disabled={progress.manualLocked || Boolean(progress.result)}>{progress.result ? 'Đã nộp bài' : 'Nộp bài'}</button>
+            {progress.manualLocked && accountId !== teacherId && (
               <div className="overlay" role="alertdialog" aria-modal="true" aria-label="Bài tạm khóa">
                 <div className="dialog">
                   <h3>Bài của em đang tạm khóa</h3>
-                  <p>{progress.manualLocked ? "Thầy đang tạm khóa bài của em." : "Em đã rời trang đến số lần thầy đặt."} Bài làm và tiến độ của em vẫn được giữ nguyên.</p>
+                  <p>{"Thầy đang tạm khóa bài của em."} Bài làm và tiến độ của em vẫn được giữ nguyên.</p>
                   <p className="muted">Em báo thầy mở khóa rồi đăng nhập lại để làm tiếp đúng chỗ cũ nhé.</p>
                   <button onClick={logout}>Đăng xuất</button>
                 </div>
               </div>
             )}
-            {!progress.locked && !progress.manualLocked && current.mode === 'test' && current.requireFullscreen
+            {!progress.manualLocked && current.mode === 'test' && current.requireFullscreen
               && !isFullscreen && !fullscreenUnsupported && accountId !== teacherId && (
               <div className="overlay" role="dialog" aria-modal="true" aria-label="Vào toàn màn hình">
                 <div className="dialog">
@@ -896,7 +1403,7 @@ export default function App() {
                   onChange={(e) => setSessionOpen(exam, e.target.checked)} /> Mở phiên cho học sinh vào làm</label>
                 <label>Thời gian làm bài (phút)
                   <span className="pass-row">
-                    <input type="number" min={1} max={180} value={durationDrafts[exam.code] ?? String(exam.durationMinutes ?? 60)}
+                    <input type="number" min={1} max={180} value={durationDrafts[exam.code] ?? String(exam.durationMinutes ?? 45)}
                       onChange={(e) => setDurationDrafts((old) => ({ ...old, [exam.code]: e.target.value }))} />
                     <button onClick={() => saveDuration(exam)}>Lưu thời gian</button>
                   </span>
@@ -911,12 +1418,7 @@ export default function App() {
                   onChange={(e) => patchExam(exam.code, { trackFocus: e.target.checked })} /> Ghi nhận rời trang, chuyển tab, chuyển ứng dụng</label>
                 <label><input type="checkbox" checked={exam.requireFullscreen}
                   onChange={(e) => patchExam(exam.code, { requireFullscreen: e.target.checked })} /> Bài kiểm tra yêu cầu toàn màn hình</label>
-                <label>Rời trang đến số lần này thì tạm khóa (0 là không khóa)
-                  <input type="number" min={0} max={20} value={exam.maxLeave}
-                    onChange={(e) => patchExam(exam.code, {
-                      maxLeave: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
-                    })} />
-                </label>
+                <p className="muted">Chuyển màn hình/tab chỉ cảnh báo học sinh và báo đèn đỏ cho thầy, không khóa bài.</p>
                 <button onClick={() => { setRole('student'); startExam(exam) }}>Xem như học sinh</button>
               </div>
             </article>
@@ -979,10 +1481,10 @@ export default function App() {
                             <tr key={key} className={p.alertActive ? 'alert-row' : ''}>
                               <td><span className={`status-light ${light}`}>{status === 'submitted' && !p.alertActive ? '✓' : ''}</span>
                                 {p.alertActive ? 'Cảnh báo rời trang' : status === 'submitted' ? 'Đã nộp' : status === 'doing' ? 'Đang làm' : 'Chưa vào'}
-                                {(p.locked || p.manualLocked) && ' · Đang khóa'}</td>
+                                {p.manualLocked && ' · Thầy đang khóa'}</td>
                               <td><strong>{name}</strong><br /><span className="muted">{sid}</span></td>
                               <td>{done}/{totalItems} ý</td>
-                              <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 60) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
+                              <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 45) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
                               <td>{p.result ? `${p.result.score}/${p.result.total} · ${(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')}` : '—'}</td>
                               <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
                               <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong>
@@ -996,7 +1498,7 @@ export default function App() {
                               </>}</td>
                               <td><div className="board-actions">
                                 {p.alertActive && <button className="primary" onClick={() => acknowledgeAlert(key)}>Thầy xác nhận, tắt đèn đỏ</button>}
-                                {(p.locked || p.manualLocked)
+                                {p.manualLocked
                                   ? <button onClick={() => setStudentAccess(sid, exam.code, false)}>Mở khóa / cho phép</button>
                                   : <button onClick={() => setStudentAccess(sid, exam.code, true)}>Khóa học sinh này</button>}
                               </div></td>
@@ -1009,6 +1511,120 @@ export default function App() {
                 </>
               )
             })()}
+          </section>
+          <section className="panel">
+            <h3>Thống kê từng ý theo lựa chọn</h3>
+            <p className="muted">Mỗi ý có 4 phương án A–D để thầy biết học sinh chọn phương án nào nhiều, tỉ lệ đúng và lỗi sai phổ biến. Đáp án số học sinh đã điền trước đây vẫn được tính vào lựa chọn tương đương.</p>
+            {(() => {
+              const exam = exams.find((e) => e.code === (boardExamCode || exams[0]?.code)) ?? exams[0]
+              if (!exam) return null
+              const progresses = Object.entries(progressStore)
+                .filter(([key]) => key.endsWith(`::${exam.code}`) && !key.startsWith(`${teacherId}::`))
+                .map(([, value]) => ({ ...emptyProgress(), ...value }))
+              return (
+                <div className="board-wrap">
+                  <table className="board-table item-stats-table">
+                    <thead><tr><th>Ý</th><th>Số chọn A · B · C · D</th><th>Đúng</th><th>Sai phổ biến nhất</th><th>Chưa làm</th></tr></thead>
+                    <tbody>
+                      {questions.flatMap((q) => q.items.map((item) => {
+                        if (item.kind === 'text' || !item.options) {
+                          const done = progresses.filter((pr) => (pr.answers[item.id] ?? '').trim()).length
+                          return (
+                            <tr key={item.id}>
+                              <td><strong>Câu {q.id} · {item.id}</strong><br /><span className="muted">{item.label}</span></td>
+                              <td>Câu kết luận thầy đọc riêng</td>
+                              <td>—</td><td>—</td><td>{Math.max(0, progresses.length - done)}</td>
+                            </tr>
+                          )
+                        }
+                        const counts = item.options.map((opt) => progresses.filter((pr) => {
+                          const given = pr.answers[item.id] ?? ''
+                          return given === opt || Boolean(given && isCorrect(given, opt))
+                        }).length)
+                        const answeredCount = counts.reduce((sum, count) => sum + count, 0)
+                        const correctIndex = item.options.indexOf(item.answer)
+                        const correctCount = correctIndex >= 0 ? counts[correctIndex] : 0
+                        const wrong = item.options
+                          .map((opt, index) => ({ opt, index, count: counts[index] }))
+                          .filter((row) => row.index !== correctIndex)
+                          .sort((a, b) => b.count - a.count)[0]
+                        return (
+                          <tr key={item.id}>
+                            <td><strong>Câu {q.id} · {item.id}</strong><br /><span className="muted">{item.label}</span></td>
+                            <td>
+                              {item.options.map((opt, index) => (
+                                <div key={opt} className={index === correctIndex ? 'option-count correct-option' : 'option-count'}>
+                                  <strong>{String.fromCharCode(65 + index)}.</strong> {opt}: <strong>{counts[index]}</strong>
+                                  {index === correctIndex ? ' · đáp án đúng' : ''}
+                                </div>
+                              ))}
+                            </td>
+                            <td><strong>{correctCount}/{answeredCount}</strong><br />
+                              <span className="muted">{answeredCount ? `${Math.round(correctCount * 100 / answeredCount)}%` : 'chưa có bài'}</span></td>
+                            <td>{wrong && wrong.count > 0
+                              ? <><strong>{String.fromCharCode(65 + wrong.index)}. {wrong.opt}</strong><br /><span className="muted">{wrong.count} học sinh chọn</span></>
+                              : 'Chưa có lỗi sai'}</td>
+                            <td>{Math.max(0, progresses.length - answeredCount)}</td>
+                          </tr>
+                        )
+                      }))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            })()}
+          </section>
+          <section className="panel">
+            <h3>Phiên đăng nhập của học sinh</h3>
+            <p className="muted">Mỗi học sinh chỉ có một phiên hoạt động. Đăng nhập trùng bị chặn và ghi nhật ký. Thầy ngắt phiên thì học sinh phải đăng nhập lại, tiến độ vẫn còn nguyên. Phiên tự hết hạn sau 3 giờ.</p>
+            {Object.values(activeSessions).length === 0
+              ? <p>Chưa có học sinh nào đang đăng nhập trên máy/trình duyệt này.</p>
+              : (
+                <div className="board-wrap">
+                  <table className="board-table session-table">
+                    <thead><tr><th>Học sinh</th><th>Trạng thái</th><th>Bắt đầu</th><th>Thấy lần cuối</th><th>Hết hạn</th><th>Đang ở</th><th>Thầy xử lý</th></tr></thead>
+                    <tbody>
+                      {Object.values(activeSessions)
+                        .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+                        .map((entry) => {
+                          const stale = entry.status === 'active' && nowMs - entry.lastSeenAt > SESSION_STALE_MS
+                          const statusText = entry.status === 'revoked' ? 'Thầy đã ngắt'
+                            : entry.status === 'expired' || entry.expiresAt <= nowMs ? 'Đã hết hạn'
+                              : stale ? 'Mất tín hiệu' : 'Đang hoạt động'
+                          return (
+                            <tr key={`${entry.accountId}-${entry.sessionId}`} className={statusText === 'Đang hoạt động' ? '' : 'session-inactive'}>
+                              <td><strong>{entry.user}</strong><br /><span className="muted">{entry.accountId} · {entry.deviceLabel}</span></td>
+                              <td><span className={`status-light ${statusText === 'Đang hoạt động' ? 'green' : 'gray'}`} />{statusText}</td>
+                              <td>{fmtTime(new Date(entry.startedAt).toISOString())}</td>
+                              <td>{fmtTime(new Date(entry.lastSeenAt).toISOString())}</td>
+                              <td>{fmtTime(new Date(entry.expiresAt).toISOString())}</td>
+                              <td>{entry.examCode || 'Danh sách bài'}<br /><span className="muted">{entry.screen === 'take' ? 'Đang làm bài' : entry.screen === 'result' ? 'Xem kết quả' : 'Ngoài bài'}</span></td>
+                              <td>{entry.status === 'active' && entry.expiresAt > nowMs
+                                ? <button onClick={() => terminateStudentSession(entry.accountId)}>Ngắt phiên</button>
+                                : <span className="muted">—</span>}</td>
+                            </tr>
+                          )
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            <h4>Nhật ký đăng nhập trùng</h4>
+            {actionLog.filter((e) => e.action.includes('Đăng nhập trùng') || e.action.includes('Phiên trùng')).length === 0
+              ? <p>Chưa có lần đăng nhập trùng nào bị chặn.</p>
+              : (
+                <ul className="action-log">
+                  {actionLog
+                    .filter((e) => e.action.includes('Đăng nhập trùng') || e.action.includes('Phiên trùng'))
+                    .slice(0, 50)
+                    .map((e) => (
+                      <li key={e.id}>{fmtTime(e.at)} — <strong>{e.action}</strong>
+                        {e.studentId && ` · Học sinh ${e.studentId}`}
+                        {e.detail && ` · ${e.detail}`}</li>
+                    ))}
+                </ul>
+              )}
+            <p className="muted">Bản Vite lưu phiên trên cùng máy/trình duyệt. Muốn chặn đăng nhập trùng giữa các máy khác nhau thật sự cần máy chủ dữ liệu chung.</p>
           </section>
           <section className="panel">
             <h3>Nhật ký hành động</h3>
@@ -1029,7 +1645,7 @@ export default function App() {
             <h3>Nhật ký rời trang của học sinh</h3>
             <p className="muted">Ghi thời điểm, thời lượng và số lần rời trang, chuyển tab, chuyển ứng dụng, mất tập trung, thoát toàn màn hình, sao chép, dán, chuột phải, phím tắt và in. Trình duyệt không biết học sinh sang trang nào và không chặn được điện thoại hay máy khác.</p>
             {Object.entries(progressStore)
-              .filter(([, p]) => (p.integrityEvents?.length ?? 0) > 0 || p.locked)
+              .filter(([, p]) => (p.integrityEvents?.length ?? 0) > 0 || p.manualLocked)
               .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))
               .map(([key, p]) => {
                 const [studentId, examCode] = key.split('::')
@@ -1039,7 +1655,7 @@ export default function App() {
                     <div>
                       <strong>{studentId}</strong>
                       <p className="muted">{examCode} · Rời trang {countLeaves(events)} lần
-                        {p.locked ? ' · Đang tạm khóa, chờ thầy mở' : ''}</p>
+                        {p.manualLocked ? ' · Thầy đang khóa, chờ thầy mở' : ''}</p>
                       <ul>
                         {events.slice().reverse().map((e) => (
                           <li key={e.id}>{fmtTime(e.at)} — {integrityLabels[e.type]}
@@ -1048,11 +1664,11 @@ export default function App() {
                         ))}
                       </ul>
                     </div>
-                    {p.locked && <button className="primary" onClick={() => unlockProgress(key)}>Mở khóa cho học sinh làm tiếp</button>}
+                    {p.manualLocked && <button className="primary" onClick={() => unlockProgress(key)}>Mở khóa cho học sinh làm tiếp</button>}
                   </article>
                 )
               })}
-            {Object.values(progressStore).every((p) => !(p.integrityEvents?.length) && !p.locked)
+            {Object.values(progressStore).every((p) => !(p.integrityEvents?.length) && !p.manualLocked)
               && <p>Chưa có học sinh nào rời trang trong các lượt làm bài trên máy này.</p>}
           </section>
           <section className="panel">
