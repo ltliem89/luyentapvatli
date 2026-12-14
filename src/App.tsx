@@ -103,7 +103,12 @@ function mergeProgressStores(...stores: Record<string, ProgressState>[]) {
       const old = merged[key]
       const oldScore = (old?.revision ?? 0) * 1e15 + (old?.updatedAt ?? 0)
       const nextScore = (value?.revision ?? 0) * 1e15 + (value?.updatedAt ?? 0)
-      if (!old || nextScore >= oldScore) merged[key] = { ...emptyProgress(), ...value }
+      const oldSubmitted = Boolean(old?.result)
+      const nextSubmitted = Boolean(value?.result)
+      // Bài đã nộp không bị bản sao cũ chưa nộp ghi đè khi đồng bộ/tải lại trang.
+      if (!old || (nextSubmitted && !oldSubmitted) || (nextSubmitted === oldSubmitted && nextScore >= oldScore)) {
+        merged[key] = { ...emptyProgress(), ...value }
+      }
     }
   }
   return merged
@@ -944,7 +949,7 @@ export default function App() {
       const nowIso = new Date().toISOString()
       setProgressStore((store) => {
         const old: ProgressState = { ...emptyProgress(), ...store[key] }
-        const retake = Boolean(old.result)
+        const retake = false
         return { ...store, [key]: { ...old,
           enteredAt: old.enteredAt || nowIso,
           startedAt: retake || !old.startedAt ? nowIso : old.startedAt,
@@ -970,14 +975,11 @@ export default function App() {
         localStorage.removeItem('ltvl-answers')
       }
     }
-    if (key && progressStore[key]?.result) {
-      setProgressStore((store) => store[key]
-        ? { ...store, [key]: { ...store[key], result: null, updatedAt: Date.now() } }
-        : store)
-    }
     restoredProgressKey.current = ''
     setCurrentCode(exam.code)
-    setScreen('take')
+    // Đã nộp thì mở thẳng màn kết quả, không xóa kết quả để làm lại.
+    setScreen(key && progressStore[key]?.result ? 'result' : 'take')
+    window.scrollTo({ top: 0, behavior: 'auto' })
   }
   const gradeAndSubmit = (reason: 'manual' | 'timeout') => {
     // Một lượt làm bài chỉ có một mã nộp. Bấm nhiều lần/mạng gửi lại vẫn là cùng một bài nộp.
@@ -1003,6 +1005,7 @@ export default function App() {
     enqueueSync(progressKey, nextProgress, 'submit')
     logAction(reason === 'timeout' ? 'Hết giờ, tự nộp bài' : 'Nộp bài', `${score}/${totalGraded} ý`)
     setScreen('result')
+    window.scrollTo({ top: 0, behavior: 'auto' })
   }
   const submit = () => {
     const missing = totalItems - answered
@@ -1230,9 +1233,12 @@ export default function App() {
                 <p className="muted">{exam.code} · Lớp {exam.className} · {exam.mode === 'practice' ? 'Luyện tập (mở gợi ý)' : 'Kiểm tra (khóa gợi ý)'}
                   {' · '}{exam.sessionOpen ? 'Phiên đang mở' : 'Phiên chưa mở, em chờ thầy nhé'} · Thời gian làm bài {exam.durationMinutes ?? 45} phút</p>
               </div>
+              {(() => { const p = progressStore[`${accountId.toLowerCase()}::${exam.code}`]; return p?.result ? (
+                <p className="ok">Đã nộp bài{p.submittedAt ? ` lúc ${fmtTime(p.submittedAt)}` : ''}: {p.result.score}/{p.result.total} ý = {(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')} điểm</p>
+              ) : null })()}
               <button className="primary" onClick={() => startExam(exam)}
-                disabled={!exam.sessionOpen && !progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt}>
-                {exam.sessionOpen || progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt ? 'Làm bài' : 'Chờ thầy mở phiên'}</button>
+                disabled={!progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.result && !exam.sessionOpen && !progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt}>
+                {progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.result ? 'Xem kết quả' : exam.sessionOpen || progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.enteredAt ? 'Làm bài' : 'Chờ thầy mở phiên'}</button>
             </article>
           ))}
           {exams.every((e) => !e.visible) && <p>Thầy chưa mở bài nào. Em chờ thầy mở bài rồi quay lại nhé.</p>}
@@ -1390,8 +1396,9 @@ export default function App() {
 
       {screen === 'result' && result && current && (
         <main className="card">
+          <p className="ok" role="status">Đã nộp bài thành công{progress.submitReason === 'timeout' ? ' (hết giờ, hệ thống tự nộp)' : ''}.</p>
           <h2>Kết quả: {result.score}/{result.total} ý = {(result.score * 10 / result.total).toFixed(1).replace('.', ',')} điểm</h2>
-          <p className="muted">{user} · {current.name} · Rời trang làm bài: {focusEvents.length} lần</p>
+          <p className="muted">{user} · {current.name}{progress.submittedAt ? ` · Thời gian nộp: ${fmtTime(progress.submittedAt)}` : ''} · Rời trang làm bài: {focusEvents.length} lần</p>
           {current.showAnswers ? questions.map((q) => (
             <article key={q.id} className="question">
               <h3>Câu {q.id}. {q.title}</h3>
@@ -1523,7 +1530,7 @@ export default function App() {
                               <td><strong>{name}</strong><br /><span className="muted">{sid}</span></td>
                               <td>{done}/{totalItems} ý</td>
                               <td>{p.startedAt && !p.result ? fmtClock((exam.durationMinutes ?? 45) * 60 - (nowMs - new Date(p.startedAt).getTime()) / 1000) : p.result ? (p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp') : 'Chưa tính giờ'}</td>
-                              <td>{p.result ? `${p.result.score}/${p.result.total} · ${(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')}` : '—'}</td>
+                              <td>{p.result ? <>{p.result.score}/{p.result.total} · {(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')} điểm{p.submittedAt && <><br /><span className="muted">Nộp lúc {fmtTime(p.submittedAt)}</span></>}</> : '—'}</td>
                               <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
                               <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong>
                                 <br /><span className="muted">{name} · Câu {p.alertQuestionId || '—'} · Ảnh bài làm lúc rời trang, không phải nội dung tab khác</span>
