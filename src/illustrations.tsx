@@ -16,11 +16,11 @@ interface TableRow { symbol: string; meaning: string; unit: string; kind: 'Đã 
 
 const tables: Record<number, TableRow[]> = {
   1: [
-    { symbol: 'v, s', meaning: 'vận tốc, độ dịch chuyển', unit: 'm/s, m', kind: 'Đã biết' },
-    { symbol: 'ΣF, Fₘₛₜ', meaning: 'hợp lực, lực ma sát trượt', unit: 'N', kind: 'Cần tìm' },
+    { symbol: 'v, d', meaning: 'vận tốc, độ dịch chuyển', unit: 'm/s, m', kind: 'Đã biết' },
+    { symbol: 'ΣF = Fₕₗ, Fₘₛₜ', meaning: 'hợp lực, lực ma sát trượt', unit: 'N', kind: 'Cần tìm' },
   ],
   2: [
-    { symbol: 'ΣF', meaning: 'hợp lực tác dụng lên vật', unit: 'N', kind: 'Đã biết' },
+    { symbol: 'ΣF = Fₕₗ', meaning: 'hợp lực tác dụng lên vật', unit: 'N', kind: 'Đã biết' },
     { symbol: 'a', meaning: 'gia tốc của vật', unit: 'm/s²', kind: 'Cần tìm' },
   ],
   3: [
@@ -56,22 +56,22 @@ const tables: Record<number, TableRow[]> = {
   9: [
     { symbol: 'v₀ = 0', meaning: 'vận tốc ban đầu (từ nghỉ)', unit: 'm/s', kind: 'Đã biết' },
     { symbol: 'a, t', meaning: 'gia tốc, thời gian', unit: 'm/s², s', kind: 'Đã biết' },
-    { symbol: 's', meaning: 'độ dịch chuyển', unit: 'm', kind: 'Cần tìm' },
+    { symbol: 'd', meaning: 'độ dịch chuyển', unit: 'm', kind: 'Cần tìm' },
   ],
   10: [
     { symbol: 'v₀, v', meaning: 'vận tốc đầu, vận tốc sau', unit: 'm/s', kind: 'Đã biết' },
     { symbol: 'a', meaning: 'gia tốc', unit: 'm/s²', kind: 'Đã biết' },
-    { symbol: 's', meaning: 'độ dịch chuyển', unit: 'm', kind: 'Cần tìm' },
+    { symbol: 'd', meaning: 'độ dịch chuyển', unit: 'm', kind: 'Cần tìm' },
   ],
   11: [
     { symbol: 'm, a', meaning: 'khối lượng, gia tốc', unit: 'kg, m/s²', kind: 'Đã biết' },
     { symbol: 'g', meaning: 'gia tốc rơi tự do', unit: 'm/s²', kind: 'Đã biết' },
-    { symbol: 'ΣF, T', meaning: 'hợp lực, lực căng dây', unit: 'N', kind: 'Cần tìm' },
+    { symbol: 'ΣF = Fₕₗ, T', meaning: 'hợp lực, lực căng dây', unit: 'N', kind: 'Cần tìm' },
   ],
   12: [
     { symbol: '5 N, 12 N', meaning: 'hai lực vuông góc', unit: 'N', kind: 'Đã biết' },
     { symbol: 'm, μₜ', meaning: 'khối lượng, hệ số ma sát trượt', unit: 'kg, —', kind: 'Đã biết' },
-    { symbol: 'F, Fₘₛₜ', meaning: 'hợp lực, lực ma sát trượt', unit: 'N', kind: 'Cần tìm' },
+    { symbol: 'Fₕₗ, Fₘₛₜ', meaning: 'hợp lực, lực ma sát trượt', unit: 'N', kind: 'Cần tìm' },
   ],
   13: [
     { symbol: 'Δv', meaning: 'độ thay đổi vận tốc', unit: 'm/s', kind: 'Đã biết' },
@@ -83,7 +83,7 @@ const tables: Record<number, TableRow[]> = {
     { symbol: 'v, a', meaning: 'dấu của vận tốc và gia tốc', unit: 'm/s, m/s²', kind: 'Cần tìm' },
   ],
   15: [
-    { symbol: 'ΣF', meaning: 'hợp lực tác dụng lên vật', unit: 'N', kind: 'Đã biết' },
+    { symbol: 'ΣF = Fₕₗ', meaning: 'hợp lực tác dụng lên vật', unit: 'N', kind: 'Đã biết' },
     { symbol: 'v', meaning: 'vận tốc của vật sau đó', unit: 'm/s', kind: 'Cần tìm' },
   ],
   16: [
@@ -105,7 +105,7 @@ const tables: Record<number, TableRow[]> = {
   19: [
     { symbol: 'v₀ = 0', meaning: 'vận tốc ban đầu (từ nghỉ)', unit: 'm/s', kind: 'Đã biết' },
     { symbol: 'a, t', meaning: 'gia tốc, thời gian', unit: 'm/s², s', kind: 'Đã biết' },
-    { symbol: 'v, s', meaning: 'vận tốc và độ dịch chuyển sau t', unit: 'm/s, m', kind: 'Cần tìm' },
+    { symbol: 'v, d', meaning: 'vận tốc và độ dịch chuyển sau t', unit: 'm/s, m', kind: 'Cần tìm' },
   ],
   20: [
     { symbol: 'm, g', meaning: 'khối lượng đèn, gia tốc rơi tự do', unit: 'kg, m/s²', kind: 'Đã biết' },
@@ -124,7 +124,7 @@ const guides: Record<number, string> = {
   6: 'Nhìn hai mũi tên trên sông rồi điền số.',
   7: 'Nhìn đồ thị: đoạn nghiêng và đoạn nằm ngang nói gì về chuyển động?',
   8: 'Mũi tên vận tốc dài dần: xe chạy nhanh dần.',
-  9: 'Nhìn thước quãng đường dưới đường đi, rồi làm theo khung 5 bước.',
+  9: 'Nhìn thước độ dịch chuyển d dưới đường đi; xe đi thẳng không đổi chiều nên |d| = s. Làm theo khung 5 bước.',
   10: 'Nhìn hai đồng hồ tốc độ: vận tốc đầu và vận tốc sau.',
   11: 'Hai hình riêng: vật bị kéo và vật treo cân bằng.',
   12: 'Hình trái: hai lực vuông góc. Hình phải: vật trượt trên sàn.',
@@ -140,7 +140,7 @@ const guides: Record<number, string> = {
 
 // Nhãn gợi ý chỉ hiện khi luyện tập (ở Kiểm tra gỡ với các câu trong HIDE_HINT_IN_TEST)
 const hintLabels: Record<number, string> = {
-  3: 'Quãng đường: vô hướng, không âm · Độ dịch chuyển: vectơ, có hướng',
+  3: 's là quãng đường: vô hướng, không âm · d là độ dịch chuyển: vectơ, có hướng · |d| = s chỉ khi đi thẳng không đổi chiều',
   4: 'Hợp lực bằng 0 · Lực căng dọc theo dây',
   6: 'Xuôi dòng: hai mũi tên cùng chiều',
   7: 'Độ dốc Δd/Δt là vận tốc',
@@ -214,7 +214,7 @@ function Figure({ id, practice }: { id: number; practice: boolean }) {
     case 1:
       return (
         <g>
-          {['v', 's', 'ΣF', 'T'].map((s, i) => (
+          {['v', 'd', 'ΣF = Fₕₗ', 'T'].map((s, i) => (
             <g key={s}>
               <rect x={24 + i * 84} y={42} width={72} height={64} rx={10} fill="#eef2fb" stroke="#5442a4" strokeWidth={2} />
               <text x={60 + i * 84} y={82} textAnchor="middle" fontSize={24} fontWeight={800} fill="#5442a4">{s}</text>
@@ -341,7 +341,7 @@ function Figure({ id, practice }: { id: number; practice: boolean }) {
               {[40, 110, 180, 250, 320].map((x) => (
                 <line key={x} x1={x} y1={134} x2={x} y2={146} stroke={GREEN} strokeWidth={2} />
               ))}
-              <text x={180} y={30} textAnchor="middle" fontSize={13} fontWeight={700} fill={GREEN}>thước quãng đường s</text>
+              <text x={180} y={30} textAnchor="middle" fontSize={13} fontWeight={700} fill={GREEN}>thước độ dịch chuyển d</text>
               <Arrow x1={120} y1={52} x2={180} y2={52} color={RED} label="a" />
             </g>
           )}
@@ -358,7 +358,7 @@ function Figure({ id, practice }: { id: number; practice: boolean }) {
           {[46, 113, 180, 247, 314].map((x) => (
             <line key={x} x1={x} y1={118} x2={x} y2={130} stroke={GREEN} strokeWidth={2} />
           ))}
-          <text x={180} y={148} textAnchor="middle" fontSize={13} fontWeight={700} fill={GREEN}>thước quãng đường s</text>
+          <text x={180} y={148} textAnchor="middle" fontSize={13} fontWeight={700} fill={GREEN}>thước độ dịch chuyển d</text>
           {['Tóm tắt', 'Công thức', 'Thay số'].map((s, i) => (
             <g key={s}>
               <rect x={196 + i * 50} y={18} width={46} height={30} rx={7} fill="#eef2fb" stroke="#5442a4" />
@@ -387,7 +387,7 @@ function Figure({ id, practice }: { id: number; practice: boolean }) {
         <g>
           <Ground y={126} />
           <Block x={52} y={90} />
-          <Arrow x1={106} y1={108} x2={162} y2={108} color={RED} label="ΣF" />
+          <Arrow x1={106} y1={108} x2={162} y2={108} color={RED} label="ΣF = Fₕₗ" />
           <Arrow x1={106} y1={78} x2={146} y2={78} color={BLUE} label="a" />
           <text x={86} y={148} textAnchor="middle" fontSize={13} fill={GREY}>vật bị kéo</text>
           <line x1={262} y1={18} x2={262} y2={72} stroke={INK} strokeWidth={2} />
