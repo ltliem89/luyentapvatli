@@ -6,7 +6,10 @@ Web luyện tập và kiểm tra Vật lí cho học sinh, giáo viên quản l�
 
 - Đăng nhập giáo viên và học sinh bằng ID riêng; học sinh đổi mật khẩu khi đăng nhập lần đầu.
 - Danh mục nhiều bài kiểm tra: mỗi bài có mã, lớp, chế độ Luyện tập/Kiểm tra, bật/tắt hiển thị cho học sinh.
-- Làm bài trực tiếp trên web và điện thoại: tự lưu từng câu, thanh tiến độ, bản đồ câu, báo câu chưa làm, chấm ngay sau khi nộp.
+- Làm bài trực tiếp trên web và điện thoại: tự lưu từng câu, thanh dính gọn có đồng hồ/hạn chót, bản đồ câu bấm để nhảy tới, đánh dấu câu phân vân, máy tính và ô nháp ngay trong trang (nháp chỉ lưu trên máy, không nộp), luôn xác nhận trước khi nộp, chấm ngay sau khi nộp.
+- Cả lớp dùng chung một hạn chót tính từ lúc thầy mở phiên: học sinh vào muộn thấy rõ mình vào muộn bao lâu và còn bao nhiêu thời gian; bảng giáo viên dùng đúng hạn chót đó.
+- Đăng nhập có trạng thái đang kiểm tra, hết thời gian chờ 8 giây và báo đúng lỗi: sai ID/mật khẩu, mất mạng, máy chủ lỗi hoặc máy chủ chưa được nối (không đổ lỗi sai mật khẩu).
+- Chụp màn hình bài làm định kỳ chỉ bật ở bài Kiểm tra (30 giây/lần), tắt hẳn ở Luyện tập để đỡ nặng điện thoại.
 - Chế độ Luyện tập mở gợi ý cách làm; chế độ Kiểm tra khóa gợi ý và đáp án.
 - Sách giáo khoa xem kèm khi làm bài: chia đôi màn hình trên máy tính, sổ xuống trên điện thoại.
 - Ghi nhận học sinh rời trang làm bài để giáo viên xem lại theo từng bài nộp.
@@ -54,5 +57,6 @@ Bản này dùng để xem giao diện và cách học sinh làm bài. Bài làm
 
 - Bài chuẩn: 20 câu, 74 ý chấm điểm + 1 câu kết luận.
 - `/api/auth`: xác thực học sinh bằng `STUDENT_ACCOUNTS_JSON` (chỉ lưu băm mật khẩu) và `AUTH_SECRET`. Chưa cấu hình thì chỉ tài khoản mẫu/demo trong `src/data.ts` đăng nhập được; ID/mật khẩu bất kỳ bị chặn.
-- `/api/progress-sync`: nhận tiến độ/nộp bài kèm mã chống trùng. Lưu vào Vercel KV khi có `KV_REST_API_URL`/`KV_REST_API_TOKEN`; chuyển sang Google Sheets khi có `SHEETS_WEBHOOK_URL`.
-- Giới hạn còn lại: chưa đặt các biến trên trên Vercel thì chưa có lưu trữ chung và **chưa nối Sheets**; máy chủ trả 503, trình duyệt giữ hàng đợi và không báo đồng bộ giả.
+- `/api/progress-sync`: nhận tiến độ/nộp bài kèm mã chống trùng. Lưu vào Vercel KV khi có đủ `KV_REST_API_URL` + `KV_REST_API_TOKEN`; chuyển sang Google Sheets khi có `SHEETS_WEBHOOK_URL`.
+- Màn kết quả phân biệt rõ ba trạng thái: **đã lưu trên máy này (thầy chưa nhận)** / **đang gửi** / **thầy đã nhận** (chỉ khi webhook Sheets trả thành công). Máy chủ đã lưu KV nhưng chưa nối Sheets thì ghi rõ thầy chưa thấy trên bảng điểm, học sinh gửi thêm mã kết quả.
+- Giới hạn còn lại: chưa đặt các biến trên trên Vercel thì chưa có lưu trữ chung và **chưa nối Sheets**; máy chủ trả 503, trình duyệt giữ hàng đợi, báo đúng lý do và không báo đồng bộ giả.

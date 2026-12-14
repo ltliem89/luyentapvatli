@@ -12,17 +12,22 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'student_mismatch' })
   const kvUrl = process.env.KV_REST_API_URL, kvToken = process.env.KV_REST_API_TOKEN
   const webhook = process.env.SHEETS_WEBHOOK_URL
-  if (!kvUrl && !webhook) return res.status(503).json({ error: 'storage_not_configured', sheetsConnected: false })
-  if (kvUrl && kvToken) {
+  const kvReady = Boolean(kvUrl && kvToken)
+  if (!kvReady && !webhook) return res.status(503).json({ error: 'storage_not_configured', sheetsConnected: false })
+  try {
+  if (kvReady) {
     const r = await fetch(`${kvUrl}/set/${encodeURIComponent(`progress:${idempotencyKey}`)}`, {
       method: 'POST', headers: { Authorization: `Bearer ${kvToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(entry),
+      body: JSON.stringify(entry), signal: AbortSignal.timeout(8000),
     })
     if (!r.ok) return res.status(502).json({ error: 'kv_failed' })
   }
   if (webhook) {
-    const r = await fetch(webhook, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(entry) })
+    const r = await fetch(webhook, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(entry), signal: AbortSignal.timeout(8000) })
     if (!r.ok) return res.status(502).json({ error: 'sheets_webhook_failed' })
   }
-  return res.status(200).json({ ok: true, idempotencyKey, sheetsConnected: Boolean(webhook) })
+  } catch {
+    return res.status(502).json({ error: 'storage_unreachable', sheetsConnected: false })
+  }
+  return res.status(200).json({ ok: true, idempotencyKey, sheetsConnected: Boolean(webhook), serverStored: kvReady })
 }
