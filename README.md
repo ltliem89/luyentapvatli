@@ -49,3 +49,10 @@ Kho mã đã có sẵn tệp `vercel.json` với cấu hình cần thiết để
 ## Lưu ý khi dùng thật
 
 Bản này dùng để xem giao diện và cách học sinh làm bài. Bài làm được lưu ngay trên máy đang dùng, nên học sinh đổi máy hoặc xóa dữ liệu trình duyệt có thể mất bài đang làm dở. Trước khi dùng chính thức cho cả lớp, cần bổ sung nơi lưu tài khoản, bài nộp và điểm một cách an toàn, đồng thời bảo vệ đáp án để học sinh không xem trước.
+
+## Đồng bộ và xác thực phía máy chủ
+
+- Bài chuẩn: 20 câu, 74 ý chấm điểm + 1 câu kết luận.
+- `/api/auth`: xác thực học sinh bằng `STUDENT_ACCOUNTS_JSON` (chỉ lưu băm mật khẩu) và `AUTH_SECRET`. Chưa cấu hình thì chỉ tài khoản mẫu/demo trong `src/data.ts` đăng nhập được; ID/mật khẩu bất kỳ bị chặn.
+- `/api/progress-sync`: nhận tiến độ/nộp bài kèm mã chống trùng. Lưu vào Vercel KV khi có `KV_REST_API_URL`/`KV_REST_API_TOKEN`; chuyển sang Google Sheets khi có `SHEETS_WEBHOOK_URL`.
+- Giới hạn còn lại: chưa đặt các biến trên trên Vercel thì chưa có lưu trữ chung và **chưa nối Sheets**; máy chủ trả 503, trình duyệt giữ hàng đợi và không báo đồng bộ giả.

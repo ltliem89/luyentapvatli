@@ -151,3 +151,19 @@ select { width: 100%; padding: 12px; border: 1px solid #b9c4dd; border-radius: 1
 
 
 .board-refresh-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+
+/* Sửa lỗi ưu tiên 14/12: học sinh là cửa chính, lựa chọn thưa, hướng dẫn 3 điều */
+.role-switch button:last-child{font-size:13px;padding:6px 10px;opacity:.85}
+.role-switch button:first-child{font-weight:800}
+.three-rules{margin:14px 0;padding-left:22px;display:grid;gap:6px;font-weight:600}
+.three-rules.compact{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));padding:0;list-style:none}
+.three-rules.compact li{background:#eef2fb;border-radius:10px;padding:9px 12px}
+.options{display:grid;gap:10px;margin-top:8px}
+.option{min-height:52px;display:flex;align-items:center;gap:8px;margin:0;padding:12px 14px}
+.option input{width:22px;height:22px;flex:none}
+.tf-options{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.clear-choice{justify-self:start}
+.select-row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.select-row select{flex:1;min-width:220px}
+.missing-list{display:flex;flex-wrap:wrap;gap:8px;max-height:240px;overflow:auto}
+@media(max-width:760px){.option{min-height:56px}.tf-options{grid-template-columns:1fr 1fr}}
