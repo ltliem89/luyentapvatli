@@ -4,6 +4,27 @@ import QuestionIllustration from './illustrations'
 
 type Role = 'student' | 'teacher'
 type Screen = 'home' | 'exams' | 'take' | 'result' | 'teacher'
+interface SessionState { role: Role; accountId: string; user: string; loginId: string; screen: Screen; currentCode: string }
+interface ProgressState {
+  answers: Record<string, string>
+  currentQuestionId: number
+  scrollY: number
+  showBook: boolean
+  focusEvents: { left: string; back?: string }[]
+  result: { score: number; total: number } | null
+  savedAt: string
+  updatedAt: number
+}
+const emptyProgress = (): ProgressState => ({
+  answers: {}, currentQuestionId: 1, scrollY: 0, showBook: false,
+  focusEvents: [], result: null, savedAt: '', updatedAt: 0,
+})
+function readJson<T>(key: string, fallback: T): T {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback }
+  catch { return fallback }
+}
+const restoredSession = readJson<SessionState | null>('ltvl-session-v1', null)
+const validSession = restoredSession?.accountId && restoredSession.user ? restoredSession : null
 
 const textbookUrl = import.meta.env.VITE_TEXTBOOK_URL as string | undefined
 
@@ -18,24 +39,46 @@ function isCorrect(given: string, answer: string, accept?: string[]) {
 }
 
 export default function App() {
-  const [role, setRole] = useState<Role>('student')
-  const [screen, setScreen] = useState<Screen>('home')
-  const [user, setUser] = useState('')
-  const [loginId, setLoginId] = useState('')
+  const [role, setRole] = useState<Role>(validSession?.role ?? 'student')
+  const [screen, setScreen] = useState<Screen>(validSession?.screen ?? 'home')
+  const [user, setUser] = useState(validSession?.user ?? '')
+  const [accountId, setAccountId] = useState(validSession?.accountId ?? '')
+  const [loginId, setLoginId] = useState(validSession?.loginId ?? '')
   const [loginPass, setLoginPass] = useState('')
   const [showPass, setShowPass] = useState(false)
   const [exams, setExams] = useState<Exam[]>(() => {
     try { return JSON.parse(localStorage.getItem('ltvl-exams') ?? '') as Exam[] }
     catch { return initialExams }
   })
-  const [current, setCurrent] = useState<Exam | null>(null)
-  const [answers, setAnswers] = useState<Record<string, string>>(() => {
-    try { return JSON.parse(localStorage.getItem('ltvl-answers') ?? '{}') } catch { return {} }
-  })
-  const [savedAt, setSavedAt] = useState('')
-  const [showBook, setShowBook] = useState(false)
-  const [focusEvents, setFocusEvents] = useState<{ left: string; back?: string }[]>([])
-  const [result, setResult] = useState<{ score: number; total: number } | null>(null)
+  const [currentCode, setCurrentCode] = useState(validSession?.currentCode ?? '')
+  const current = exams.find((exam) => exam.code === currentCode) ?? null
+  // Tiến độ tách riêng theo tài khoản + bài. Đăng xuất không xóa phần này.
+  const [progressStore, setProgressStore] = useState<Record<string, ProgressState>>(
+    () => readJson('ltvl-progress-v1', {}))
+  const progressKey = accountId && currentCode ? `${accountId.toLowerCase()}::${currentCode}` : ''
+  const progress = (progressKey ? progressStore[progressKey] : undefined) ?? emptyProgress()
+  const answers = progress.answers
+  const savedAt = progress.savedAt
+  const showBook = progress.showBook
+  const focusEvents = progress.focusEvents
+  const result = progress.result
+  const patchProgress = (patch: Partial<ProgressState> | ((old: ProgressState) => Partial<ProgressState>)) => {
+    if (!progressKey) return
+    setProgressStore((store) => {
+      const old = store[progressKey] ?? emptyProgress()
+      const nextPatch = typeof patch === 'function' ? patch(old) : patch
+      return { ...store, [progressKey]: { ...old, ...nextPatch, updatedAt: Date.now() } }
+    })
+  }
+  const setAnswers = (next: Record<string, string>) => {
+    const d = new Date()
+    patchProgress({ answers: next, savedAt: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` })
+  }
+  const setShowBook = (next: boolean) => patchProgress({ showBook: next })
+  const setFocusEvents = (next: { left: string; back?: string }[] |
+    ((old: { left: string; back?: string }[]) => { left: string; back?: string }[])) =>
+    patchProgress((old) => ({ focusEvents: typeof next === 'function' ? next(old.focusEvents) : next }))
+  const setResult = (next: { score: number; total: number } | null) => patchProgress({ result: next })
   // Bảo mật mạnh chỉ dành cho giáo viên. Học sinh không cần mã 6 số.
   const [teacherSecurity, setTeacherSecurity] = useState<{ twoFactor: boolean; code: string }>(() => {
     try { return JSON.parse(localStorage.getItem('ltvl-teacher-security') ?? '') }
@@ -68,13 +111,74 @@ export default function App() {
   useEffect(() => { localStorage.setItem('ltvl-exams', JSON.stringify(exams)) }, [exams])
   useEffect(() => { localStorage.setItem('ltvl-teacher-security', JSON.stringify(teacherSecurity)) }, [teacherSecurity])
   useEffect(() => { localStorage.setItem('ltvl-students', JSON.stringify(students)) }, [students])
+  useEffect(() => { localStorage.setItem('ltvl-progress-v1', JSON.stringify(progressStore)) }, [progressStore])
   useEffect(() => {
-    localStorage.setItem('ltvl-answers', JSON.stringify(answers))
-    if (Object.keys(answers).length) {
-      const d = new Date()
-      setSavedAt(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)
+    if (!accountId || !user) return
+    const session: SessionState = { role, accountId, user, loginId, screen, currentCode }
+    localStorage.setItem('ltvl-session-v1', JSON.stringify(session))
+  }, [role, accountId, user, loginId, screen, currentCode])
+
+  useEffect(() => {
+    if (user && (screen === 'take' || screen === 'result') && !current) setScreen('exams')
+  }, [user, screen, current])
+
+  // Tải lại/đóng mở lại: trở về đúng câu và vị trí đang làm của tài khoản này.
+  const restoredProgressKey = useRef('')
+  useEffect(() => {
+    if (screen !== 'take' || !progressKey || restoredProgressKey.current === progressKey) return
+    restoredProgressKey.current = progressKey
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
+    const timer = window.setTimeout(() => {
+      const target = document.getElementById(`cau-${progress.currentQuestionId}`)
+      if (progress.scrollY > 0) window.scrollTo({ top: progress.scrollY, behavior: 'auto' })
+      else target?.scrollIntoView({ block: 'start' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+    // Chỉ khôi phục một lần cho mỗi lượt vào bài; không chạy lại khi đáp án thay đổi.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, progressKey])
+
+  useEffect(() => {
+    if (screen !== 'take' || !progressKey) return
+    let ticking = false
+    let lastSaved = 0
+    const onScroll = () => {
+      if (ticking) return
+      ticking = true
+      window.requestAnimationFrame(() => {
+        ticking = false
+        const now = Date.now()
+        if (now - lastSaved < 250) return
+        lastSaved = now
+        let currentQuestionId = 1
+        for (const q of questions) {
+          const el = document.getElementById(`cau-${q.id}`)
+          if (el && el.getBoundingClientRect().top <= 180) currentQuestionId = q.id
+        }
+        patchProgress({ currentQuestionId, scrollY: window.scrollY })
+      })
     }
-  }, [answers])
+    const saveNow = () => {
+      // Ghi thẳng khi đóng/tải lại trang để không mất vị trí cuối.
+      const store = readJson<Record<string, ProgressState>>('ltvl-progress-v1', {})
+      const old = store[progressKey] ?? progress
+      let currentQuestionId = old.currentQuestionId || 1
+      for (const q of questions) {
+        const el = document.getElementById(`cau-${q.id}`)
+        if (el && el.getBoundingClientRect().top <= 180) currentQuestionId = q.id
+      }
+      store[progressKey] = { ...old, currentQuestionId, scrollY: window.scrollY, updatedAt: Date.now() }
+      localStorage.setItem('ltvl-progress-v1', JSON.stringify(store))
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('pagehide', saveNow)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('pagehide', saveNow)
+    }
+    // patchProgress dùng progressKey hiện tại của lượt làm bài này.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, progressKey])
 
   // Ghi nhận rời trang khi làm bài (chỉ ghi việc rời/quay lại, không biết học sinh sang trang nào)
   useEffect(() => {
@@ -111,14 +215,65 @@ export default function App() {
       alert('Mã 6 số chưa đúng. Thầy nhập lại mã bảo mật của giáo viên nhé.')
       return
     }
+    const nextAccountId = role === 'teacher' ? teacherId : loginId.trim().toLowerCase()
+    setAccountId(nextAccountId)
     setUser(role === 'teacher'
       ? teacherId
-      : loginId.trim().toLowerCase() === 'demo123'
+      : nextAccountId === 'demo123'
         ? 'Học sinh demo'
         : loginId.trim())
-    setScreen(role === 'teacher' ? 'teacher' : 'exams')
+    setLoginPass('')
+    setLoginCode('')
+    if (role === 'teacher') {
+      setScreen('teacher')
+    } else {
+      const prefix = `${nextAccountId.toLowerCase()}::`
+      const latest = Object.entries(progressStore)
+        .filter(([key]) => key.startsWith(prefix))
+        .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))[0]
+      const latestCode = latest?.[0].slice(prefix.length) ?? ''
+      if (latest && exams.some((exam) => exam.code === latestCode)) {
+        restoredProgressKey.current = ''
+        setCurrentCode(latestCode)
+        setScreen(latest[1].result ? 'result' : 'take')
+      } else {
+        setCurrentCode('')
+        setScreen('exams')
+      }
+    }
   }
-  const startExam = (exam: Exam) => { setCurrent(exam); setResult(null); setScreen('take') }
+  const logout = () => {
+    // Chỉ thoát tài khoản. Tiến độ theo học sinh/bài vẫn giữ trên máy.
+    localStorage.removeItem('ltvl-session-v1')
+    restoredProgressKey.current = ''
+    setAccountId('')
+    setUser('')
+    setLoginPass('')
+    setLoginCode('')
+    setCurrentCode('')
+    setScreen('home')
+  }
+  const startExam = (exam: Exam) => {
+    const key = accountId ? `${accountId.toLowerCase()}::${exam.code}` : ''
+    if (key && !progressStore[key]) {
+      // Chuyển đáp án của bản cũ (chưa tách theo học sinh) vào đúng lượt đầu tiên mở bài.
+      const legacy = readJson<Record<string, string>>('ltvl-answers', {})
+      if (Object.keys(legacy).length) {
+        setProgressStore((store) => store[key] ? store : {
+          ...store, [key]: { ...emptyProgress(), answers: legacy },
+        })
+        localStorage.removeItem('ltvl-answers')
+      }
+    }
+    if (key && progressStore[key]?.result) {
+      setProgressStore((store) => store[key]
+        ? { ...store, [key]: { ...store[key], result: null, updatedAt: Date.now() } }
+        : store)
+    }
+    restoredProgressKey.current = ''
+    setCurrentCode(exam.code)
+    setScreen('take')
+  }
   const submit = () => {
     const missing = totalItems - answered
     if (missing > 0 && !confirm(`Còn ${missing} ý chưa làm. Vẫn nộp bài?`)) return
@@ -180,10 +335,16 @@ export default function App() {
           <p>Lớp 10A · Năm học 2026–2027 · Làm bài tự tin, trình bày rõ ràng</p>
         </div>
         <div className="role-switch" role="tablist" aria-label="Chuyển chế độ">
-          <button className={role === 'student' ? 'active' : ''} onClick={() => { setRole('student'); setScreen(user ? 'exams' : 'home') }}>Học sinh</button>
-          <button className={role === 'teacher' ? 'active' : ''} onClick={() => { setRole('teacher'); setScreen(user ? 'teacher' : 'home') }}>
-            {user && role === 'student' ? 'Giáo viên' : 'Giáo viên'}
-          </button>
+          <button className={role === 'student' ? 'active' : ''} onClick={() => {
+            if (!user) { setRole('student'); setScreen('home') }
+            else if (accountId === teacherId) { setRole('student'); setScreen(currentCode ? 'take' : 'exams') }
+            else { setRole('student'); setScreen(currentCode ? 'take' : 'exams') }
+          }}>Học sinh</button>
+          <button className={role === 'teacher' ? 'active' : ''} onClick={() => {
+            if (!user) { setRole('teacher'); setScreen('home') }
+            else if (accountId === teacherId) { setRole('teacher'); setScreen('teacher') }
+            else alert('Em đang đăng nhập học sinh. Em đăng xuất trước nếu thầy cần vào khu vực giáo viên nhé.')
+          }}>Giáo viên</button>
         </div>
       </header>
 
@@ -219,6 +380,7 @@ export default function App() {
         <main className="card">
           <h2>Bài kiểm tra của lớp 10A</h2>
           <p className="muted">Xin chào {user}. Em chọn bài thầy đã mở để làm nhé.</p>
+          <button onClick={logout}>Đăng xuất</button>
           {exams.filter((e) => e.visible).map((exam) => (
             <article key={exam.code} className="exam-row">
               <div>
@@ -267,6 +429,7 @@ export default function App() {
                   {current.trackFocus && ' Em ở lại trang này để làm bài; nếu rời khỏi trang, thầy sẽ biết.'}</p>
               </div>
               {current.allowBook && <button onClick={() => setShowBook(!showBook)}>{showBook ? 'Ẩn sách' : 'Xem sách'}</button>}
+              <button onClick={logout}>Đăng xuất</button>
             </div>
             <div className="progress-wrap">
               <div className="progress"><span style={{ width: `${(answered / totalItems) * 100}%` }} /></div>
@@ -274,7 +437,7 @@ export default function App() {
                 {savedAt && ` · Bài đã được lưu lúc ${savedAt}`}</p>
               <nav className="qmap" aria-label="Danh sách câu">
                 {questions.map((q) => (
-                  <a key={q.id} href={`#cau-${q.id}`}
+                  <a key={q.id} href={`#cau-${q.id}`} onClick={() => patchProgress({ currentQuestionId: q.id })}
                     className={q.items.every((i) => (answers[i.id] ?? '').trim()) ? 'done' : ''}>{q.id}</a>
                 ))}
               </nav>
@@ -334,6 +497,7 @@ export default function App() {
             </article>
           )) : <p>Đây là bài kiểm tra nên em chỉ xem điểm. Thầy sẽ chữa bài và công bố đáp án sau.</p>}
           <button className="primary" onClick={() => setScreen('exams')}>Về danh sách bài</button>
+          <button onClick={logout}>Đăng xuất</button>
         </main>
       )}
 
@@ -403,7 +567,7 @@ export default function App() {
               </article>
             ))}
           </section>
-          <button onClick={() => { setUser(''); setScreen('home') }}>Đăng xuất giáo viên</button>
+          <button onClick={logout}>Đăng xuất giáo viên</button>
         </main>
       )}
 
