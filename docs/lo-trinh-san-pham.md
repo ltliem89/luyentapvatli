@@ -4,14 +4,14 @@ Cập nhật: đêm 13–14/12/2026. Đầu mối: Mi na điều phối đội 6
 
 ## Hiện trạng
 
-- Sản phẩm: web làm bài `web-kiem-tra-lop-10a`, không gian quản lý `quan-ly-bai-kiem-vat-li-10`, Google Form 20 câu/74 ý, Sheets quản lý 6 sheet, lớp 10A 32 học sinh, 0 bài nộp thật.
-- Đã đạt: audit khoa học/công thức/dính đề ĐẠT, P0/P1 nội dung đóng, 74/74 ý khớp khóa, demo giỏi 10,0/chưa giỏi 3,2 đã xóa, danh mục nhiều bài bật/tắt, sửa câu trực tiếp, SGK KNTT 142 trang xem kèm, ghi nhận rời trang, đồng bộ Sheets khi nộp + đối soát, Form→Sheets và quản lý mỗi 3 phút.
+- Sản phẩm hiện tại: web làm bài `web-kiem-tra-lop-10a` và bản Vite này cùng bài 14 câu/44 ý (43 ý chấm + 1 kết luận bắt buộc chọn), lớp 10A 32 học sinh; Google Form 20 câu/74 ý là bản cũ dự phòng, không còn là chuẩn nội dung.
+- Đã đạt: audit khoa học/công thức/dính đề ĐẠT, P0/P1 nội dung đóng, 43/43 ý chấm khớp khóa, demo giỏi 10,0/chưa giỏi 3,2 đã xóa, danh mục nhiều bài bật/tắt, sửa câu trực tiếp, SGK KNTT 142 trang xem kèm, ghi nhận rời trang, đồng bộ Sheets khi nộp + đối soát, Form→Sheets và quản lý mỗi 3 phút.
 - Chưa đạt/chưa chứng minh: bản public học sinh thiết bị riêng, phiên giáo viên thật kiểm trực tiếp, ô chạm quản lý 36px, một số action chưa xác thực, chế độ Kiểm tra trả đáp án sau nộp, hai luồng Form/Web cùng ghi đè bảng tổng hợp Sheets, chưa đo hiệu quả học tập/thời gian tiết kiệm/sẵn sàng trả tiền (chưa đo).
 
 ## Đêm nay — làm ngay
 
 1. Bảo mật trước public: khóa action demo/đồng bộ/seed bằng xác thực giáo viên; ép đổi mật khẩu lần đầu ở máy chủ; chế độ Kiểm tra không trả đáp án đúng/phản hồi sau nộp; chống nộp trùng idempotency; lỗi đăng nhập chung chung + khóa tạm khi sai nhiều; siết payload.
-2. UX an toàn: ô chạm quản lý 44px; hiện trạng thái tự lưu trên điện thoại; thống nhất diễn đạt 74 ý chấm tự động + 1 câu kết luận; gộp dòng thời gian đồng bộ; focus-visible; cảnh báo ghi nhận chuyển trang trên mobile; hiện/ẩn mật khẩu + hướng dẫn quên mật khẩu.
+2. UX an toàn: ô chạm quản lý 44px; hiện trạng thái tự lưu trên điện thoại; thống nhất diễn đạt 43 ý chấm tự động + 1 ý kết luận bắt buộc chọn; gộp dòng thời gian đồng bộ; focus-visible; cảnh báo ghi nhận chuyển trang trên mobile; hiện/ẩn mật khẩu + hướng dẫn quên mật khẩu.
 3. Dữ liệu: KetQua là sổ cái hợp nhất, bổ sung Nguồn/Chế độ/mã nguồn; điểm dạng số; gỡ mật khẩu ban đầu dạng rõ khỏi Sheets; trạng thái đối soát trên TongQuan; một bộ tổng hợp duy nhất tính Diem_10A/ThongKeCau từ KetQua.
 4. Nội dung: nhãn phân loại phía giáo viên, bảng bao phủ chủ đề/mức độ, đóng dấu phiên bản bộ bài, quy ước điểm ghi rõ.
 5. QA: demo giỏi/chưa giỏi chạy lại rồi xóa sạch; mobile 390px; đồng bộ chạy hai lần không trùng; lớp về 32, 0 nộp thật.

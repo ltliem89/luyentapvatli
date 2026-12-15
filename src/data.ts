@@ -1,142 +1,123 @@
 export type ItemKind = 'choice' | 'truefalse' | 'text'
-export interface Item { id: string; label: string; kind: ItemKind; options?: string[]; answer: string; accept?: string[]; hint: string; display?: 'select' | 'buttons' }
+export interface Item { id: string; label: string; kind: ItemKind; options: string[]; answer: string; accept?: string[]; hint: string; display?: 'select' | 'buttons'; numeric?: boolean; unit?: string; stepText?: string }
 export interface Question { id: number; part: string; title: string; stem: string; items: Item[] }
 export interface Exam { code: string; name: string; className: string; visible: boolean; mode: 'practice'|'test'; allowBook: boolean; trackFocus: boolean; maxLeave: number; requireFullscreen: boolean; sessionOpen: boolean; sessionStartedAt?: string; sessionEndsAt?: string; durationMinutes: number; showAnswers: boolean }
 export const initialExams: Exam[] = [
  { code:'VL10-CHK1-ONTAP-01', name:'Ôn tập kiểm tra Cuối học kỳ 1 — Vật lí 10', className:'10A', visible:true, mode:'practice', allowBook:true, trackFocus:true, maxLeave:0, requireFullscreen:true, sessionOpen:false, durationMinutes:45, showAnswers:false },
  { code:'VL10-MAU-02', name:'Bài kiểm tra thứ hai (chưa mở cho học sinh)', className:'10A', visible:false, mode:'test', allowBook:false, trackFocus:true, maxLeave:0, requireFullscreen:true, sessionOpen:false, durationMinutes:45, showAnswers:false },
 ]
-const c=(id:string,label:string,options:string[],answer:string,hint:string,display?:'select'|'buttons'):Item=>({id,label,kind:'choice',options,answer,hint,display})
+const c=(id:string,label:string,options:string[],answer:string,hint:string):Item=>({id,label,kind:'choice',options,answer,hint})
 const tf=(id:string,label:string,answer:string,hint:string):Item=>({id,label,kind:'truefalse',options:['Đúng','Sai'],answer,hint})
-const n=(id:string,label:string,answer:string,distractors:string[],accept:string[],hint:string):Item=>{
- const unit=(label.match(/\(([^)]*)\)\s*$/)?.[1]??'').split(',')[0].trim()
- const disp=(v:string)=>unit?`${v} ${unit}`:v
- const values=[answer,...distractors].filter((v,i,a)=>a.indexOf(v)===i).slice(0,4)
- const ordered=[...values]; ordered.splice(ordered.indexOf(answer),1)
- ordered.splice([...id].reduce((s,ch)=>s+ch.charCodeAt(0),0)%values.length,0,answer)
- return {id,label:label.replace(/\s*=\s*\?\s*(\([^)]*\))?\s*$/,'').replace(/\?\s*(\([^)]*\))?\s*$/,'').trim(),kind:'choice',options:ordered.map(disp),answer:disp(answer),accept:[...accept,answer,disp(answer)],hint}
-}
-// Bộ chuẩn 20 câu / 74 ý chấm điểm + 1 câu kết luận, thống nhất với Form/Space.
+const q1Options=['a. Trọng lượng của vật','b. Độ lớn lực ma sát trượt','c. Vận tốc sau thời gian t','d. Độ dịch chuyển d sau thời gian t (chỉ khi chuyển động thẳng không đổi chiều thì |d| = s, với s là quãng đường)','e. Độ lớn hợp lực F_hl của hai lực vuông góc','f. Độ dịch chuyển d khi biết v, v₀, a (không biết t)','g. Độ lớn hợp lực ΣF = F_hl gây gia tốc a cho vật khối lượng m','h. Vận tốc trung bình']
+const q2Options=['a. Định luật III Newton','b. Điều kiện cân bằng: hợp lực ΣF = F_hl bằng vectơ-không','c. Định luật I Newton (quán tính)','d. Định luật II Newton','e. Khối lượng đặc trưng cho mức quán tính']
+// Bộ rút gọn trọng tâm đề thi: 14 câu / 44 ý, trong đó 43 ý chấm điểm
+// và 1 ý kết luận bắt buộc chọn, giáo viên đọc riêng.
 export const questions: Question[] = [
- { id:1, part:"A. Khởi động", title:"Ghép công thức với đại lượng", stem:"Chọn đại lượng mà mỗi công thức dùng để tính. d là độ dịch chuyển, s là quãng đường.", items:[
-  c("1.1","v = v₀ + a·t — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Vận tốc sau thời gian t","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.2","d = v₀·t + ½·a·t² — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Độ dịch chuyển sau thời gian t","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.3","v² − v₀² = 2·a·d — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Độ dịch chuyển khi biết v, v₀, a (không biết t)","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.4","F = m·a — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Độ lớn của lực gây gia tốc a cho vật khối lượng m","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.5","P = m·g — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Trọng lượng của vật","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.6","Fₘₛₜ = μₜ·N — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Độ lớn lực ma sát trượt","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.7","F = √(F₁² + F₂²) — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Độ lớn hợp lực của hai lực vuông góc","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
-  c("1.8","vtb = d/t — ghép với:",["Trọng lượng của vật", "Độ lớn lực ma sát trượt", "Vận tốc sau thời gian t", "Độ dịch chuyển sau thời gian t", "Độ lớn hợp lực của hai lực vuông góc", "Độ dịch chuyển khi biết v, v₀, a (không biết t)", "Độ lớn của lực gây gia tốc a cho vật khối lượng m", "Vận tốc trung bình"],"Vận tốc trung bình","Cách nhận dạng: nhìn kí hiệu vế trái — v là vận tốc, d là độ dịch chuyển, s là quãng đường, F là lực, P là trọng lượng, μ là ma sát. Cách kiểm tra: đối chiếu đơn vị hai vế (m/s, m, N). Lỗi hay gặp: gọi d là quãng đường (d là độ dịch chuyển) hoặc nhầm công thức độ dịch chuyển với hệ thức độc lập thời gian.",'select'),
+ {id:1,part:'A. Nhận diện nhanh',title:'Ghép công thức với đại lượng cần tính',stem:'Cột B có 8 đáp án a–h cho 6 ý, có 2 đáp án không dùng. d là độ dịch chuyển, s là quãng đường; |d| = s chỉ khi chuyển động thẳng không đổi chiều. ΣF = F_hl là hợp lực.',items:[
+  c('1.1','v = v₀ + a·t — ghép với:',q1Options,q1Options[2],'Nhìn kí hiệu vế trái và đối chiếu đơn vị hai vế.'),
+  c('1.2','d = v₀·t + ½·a·t² — ghép với:',q1Options,q1Options[3],'d là độ dịch chuyển, không gọi d là quãng đường.'),
+  c('1.3','v² − v₀² = 2·a·d — ghép với:',q1Options,q1Options[5],'Hệ thức này dùng khi đề không cho thời gian.'),
+  c('1.4','ΣF = m·a — ghép với:',q1Options,q1Options[6],'ΣF = F_hl là hợp lực gây gia tốc.'),
+  c('1.5','Fₘₛₜ = μₜ·N — ghép với:',q1Options,q1Options[1],'μₜ là hệ số ma sát trượt.'),
+  c('1.6','F_hl = √(F₁² + F₂²) — ghép với:',q1Options,q1Options[4],'Công thức này chỉ dùng khi hai lực vuông góc.'),
  ]},
- { id:2, part:"A. Khởi động", title:"Ghép tình huống với định luật Newton", stem:"Chọn định luật hoặc trạng thái phù hợp nhất.", items:[
-  c("2.1","Xe đang chạy thẳng đều, hợp lực bằng 0, xe cứ chạy thẳng đều mãi. — ghép với:",["Định luật III Newton", "Điều kiện cân bằng: hợp lực bằng vectơ-không", "Định luật I Newton (quán tính)", "Định luật II Newton", "Khối lượng đặc trưng cho mức quán tính"],"Định luật I Newton (quán tính)","Cách nhận dạng: hợp lực bằng 0 và vật giữ nguyên trạng thái → Định luật I; liên hệ F, m, a → Định luật II; tương tác giữa hai vật → Định luật III; đứng yên cân bằng → hợp lực bằng vectơ-không.",'select'),
-  c("2.2","Đẩy cùng một lực, xe nhẹ tăng tốc nhanh hơn xe nặng. — ghép với:",["Định luật III Newton", "Điều kiện cân bằng: hợp lực bằng vectơ-không", "Định luật I Newton (quán tính)", "Định luật II Newton", "Khối lượng đặc trưng cho mức quán tính"],"Định luật II Newton","Cách nhận dạng: hợp lực bằng 0 và vật giữ nguyên trạng thái → Định luật I; liên hệ F, m, a → Định luật II; tương tác giữa hai vật → Định luật III; đứng yên cân bằng → hợp lực bằng vectơ-không.",'select'),
-  c("2.3","Đạp chân vào thành hồ, người bơi bị đẩy về phía trước. — ghép với:",["Định luật III Newton", "Điều kiện cân bằng: hợp lực bằng vectơ-không", "Định luật I Newton (quán tính)", "Định luật II Newton", "Khối lượng đặc trưng cho mức quán tính"],"Định luật III Newton","Cách nhận dạng: hợp lực bằng 0 và vật giữ nguyên trạng thái → Định luật I; liên hệ F, m, a → Định luật II; tương tác giữa hai vật → Định luật III; đứng yên cân bằng → hợp lực bằng vectơ-không.",'select'),
-  c("2.4","Đèn treo đứng yên, tổng các lực tác dụng lên nút treo bằng 0. — ghép với:",["Định luật III Newton", "Điều kiện cân bằng: hợp lực bằng vectơ-không", "Định luật I Newton (quán tính)", "Định luật II Newton", "Khối lượng đặc trưng cho mức quán tính"],"Điều kiện cân bằng: hợp lực bằng vectơ-không","Cách nhận dạng: hợp lực bằng 0 và vật giữ nguyên trạng thái → Định luật I; liên hệ F, m, a → Định luật II; tương tác giữa hai vật → Định luật III; đứng yên cân bằng → hợp lực bằng vectơ-không.",'select'),
-  c("2.5","Vật nặng khó thay đổi vận tốc hơn vật nhẹ. — ghép với:",["Định luật III Newton", "Điều kiện cân bằng: hợp lực bằng vectơ-không", "Định luật I Newton (quán tính)", "Định luật II Newton", "Khối lượng đặc trưng cho mức quán tính"],"Khối lượng đặc trưng cho mức quán tính","Cách nhận dạng: hợp lực bằng 0 và vật giữ nguyên trạng thái → Định luật I; liên hệ F, m, a → Định luật II; tương tác giữa hai vật → Định luật III; đứng yên cân bằng → hợp lực bằng vectơ-không.",'select'),
+ {id:2,part:'A. Nhận diện nhanh',title:'Ghép tình huống với định luật Newton',stem:'Cột B có 5 đáp án a–e cho 4 ý, có 1 đáp án không dùng; mỗi tình huống chỉ ghép với 1 đáp án đúng nhất.',items:[
+  c('2.1','Xe đang chạy thẳng đều. Không có hợp lực nào làm thay đổi vận tốc của xe thì xe cứ giữ nguyên vận tốc đó mãi (quán tính). — ghép với:',q2Options,q2Options[2],'Hợp lực bằng 0, vật giữ nguyên trạng thái chuyển động.'),
+  c('2.2','Cùng một hợp lực ΣF, gia tốc tính theo a = ΣF/m nên xe nhẹ (m nhỏ) có gia tốc lớn hơn xe nặng (m lớn). — ghép với:',q2Options,q2Options[3],'Liên hệ hợp lực, khối lượng và gia tốc.'),
+  c('2.3','Đạp chân vào thành hồ, người bơi bị đẩy về phía trước. — ghép với:',q2Options,q2Options[0],'Tương tác giữa hai vật: chân và thành hồ.'),
+  c('2.4','Đèn treo đứng yên, tổng các lực tác dụng lên nút treo bằng 0. — ghép với:',q2Options,q2Options[1],'Vật đứng yên cân bằng khi hợp lực bằng vectơ-không.'),
  ]},
- { id:3, part:"B. Hiểu khái niệm", title:"Hệ quy chiếu, quãng đường và độ dịch chuyển", stem:"Chọn từ đúng. |d| = s chỉ khi chuyển động thẳng không đổi chiều.", items:[
-  c("3.1","Để xác định vị trí và thời gian chuyển động của một vật, ta cần: vật làm mốc, hệ tọa độ gắn với vật mốc, … và đồng hồ đo thời gian.",["mốc thời gian", "tốc độ của vật", "quãng đường đi được", "gia tốc của vật"],"mốc thời gian","Cách làm: vẽ trục tọa độ, quãng đường cộng mọi đoạn đã đi, độ dịch chuyển chỉ lấy vị trí cuối trừ vị trí đầu. Lỗi hay gặp: lấy quãng đường thay cho độ dịch chuyển khi vật quay lại."),
-  c("3.2","Quãng đường đi được là đại lượng …, luôn …; độ dịch chuyển là đại lượng …, cho biết độ dài và hướng thay đổi vị trí.",["vectơ / không âm / vô hướng", "vô hướng / không âm / vectơ", "vô hướng / âm / vectơ", "vectơ / dương / vô hướng"],"vô hướng / không âm / vectơ","Cách làm: vẽ trục tọa độ, quãng đường cộng mọi đoạn đã đi, độ dịch chuyển chỉ lấy vị trí cuối trừ vị trí đầu. Lỗi hay gặp: lấy quãng đường thay cho độ dịch chuyển khi vật quay lại."),
-  c("3.3","Khi vật chuyển động thẳng và không đổi chiều, độ lớn độ dịch chuyển … quãng đường đi được.",["lớn hơn", "nhỏ hơn", "bằng", "gấp đôi"],"bằng","Cách làm: vẽ trục tọa độ, quãng đường cộng mọi đoạn đã đi, độ dịch chuyển chỉ lấy vị trí cuối trừ vị trí đầu. Lỗi hay gặp: lấy quãng đường thay cho độ dịch chuyển khi vật quay lại."),
-  c("3.4","Tốc độ trung bình tính theo …; vận tốc trung bình tính theo …",["độ dịch chuyển / quãng đường", "quãng đường / độ dịch chuyển", "gia tốc / vận tốc", "thời gian / quãng đường"],"quãng đường / độ dịch chuyển","Cách làm: vẽ trục tọa độ, quãng đường cộng mọi đoạn đã đi, độ dịch chuyển chỉ lấy vị trí cuối trừ vị trí đầu. Lỗi hay gặp: lấy quãng đường thay cho độ dịch chuyển khi vật quay lại."),
+ {id:3,part:'B. Lý thuyết cốt lõi',title:'Hệ quy chiếu — quãng đường — độ dịch chuyển',stem:'Chọn đáp án đúng. s là quãng đường, d là độ dịch chuyển.',items:[
+  c('3a','Để xác định vị trí và thời gian chuyển động của một vật, ta cần: vật làm mốc, hệ tọa độ gắn với vật mốc, … và đồng hồ đo thời gian.',['lực tác dụng lên vật','quãng đường đi được','tốc độ của vật','vận tốc ban đầu của vật','gia tốc của vật','mốc thời gian'],'mốc thời gian','Hệ quy chiếu gồm vật mốc, hệ tọa độ, mốc thời gian và đồng hồ.'),
+  c('3b','Quãng đường s đi được là đại lượng …, luôn …; độ dịch chuyển d là đại lượng …, cho biết độ dài và hướng thay đổi vị trí.',['vô hướng / không âm / vectơ','vectơ / không âm / vô hướng','vectơ / không âm / vectơ','vectơ / dương / vô hướng','vô hướng / luôn dương / vô hướng','vô hướng / âm / vectơ'],'vô hướng / không âm / vectơ','s vô hướng và không âm; d là vectơ.'),
+  c('3c','Tốc độ trung bình tính theo …; vận tốc trung bình tính theo …',['quãng đường / quãng đường','thời gian / quãng đường','độ dịch chuyển / độ dịch chuyển','độ dịch chuyển / quãng đường','quãng đường / độ dịch chuyển','gia tốc / vận tốc'],'quãng đường / độ dịch chuyển','Tốc độ trung bình = s/t; vận tốc trung bình = d/t.'),
  ]},
- { id:4, part:"B. Hiểu khái niệm", title:"Đúng/Sai nhanh", stem:"Mỗi nhận định đúng hay sai?", items:[
-  tf("4.1","Gia tốc đặc trưng cho sự biến thiên nhanh hay chậm của vận tốc theo thời gian, đơn vị là m/s².","Đúng","Gia tốc gắn với sự thay đổi của vận tốc theo thời gian."),
-  tf("4.2","Vật chuyển động nhanh dần đều khi gia tốc a và vận tốc v trái dấu nhau.","Sai","Nhanh dần khi a và v cùng dấu (a·v > 0); trái dấu là chậm dần đều."),
-  tf("4.3","Chất điểm cân bằng khi hợp lực của các lực tác dụng lên nó bằng vectơ-không.","Đúng","Điều kiện cân bằng: hợp lực bằng vectơ-không."),
-  tf("4.4","Lực căng của sợi dây nhẹ, không dãn có phương vuông góc với sợi dây.","Sai","Lực căng có phương dọc theo sợi dây, hướng từ vật về phía điểm treo, độ lớn bằng nhau tại mọi điểm trên dây."),
-  tf("4.5","Cặp lực và phản lực không cân bằng nhau vì chúng đặt vào hai vật khác nhau.","Đúng","Cặp lực và phản lực đặt vào hai vật khác nhau nên không triệt tiêu nhau."),
+ {id:4,part:'B. Lý thuyết cốt lõi',title:'Đúng/Sai nhanh: gia tốc — cân bằng — cặp lực và phản lực',stem:'Đọc từng phát biểu, chọn Đúng hoặc Sai.',items:[
+  tf('4a','Gia tốc đặc trưng cho sự biến thiên nhanh hay chậm của vận tốc theo thời gian, đơn vị là m/s².','Đúng','Gia tốc gắn với sự thay đổi vận tốc theo thời gian.'),
+  tf('4b','Vật chuyển động nhanh dần đều khi gia tốc a và vận tốc v trái dấu nhau.','Sai','Nhanh dần khi a và v cùng dấu; trái dấu là chậm dần.'),
+  tf('4c','Chất điểm cân bằng khi hợp lực ΣF = F_hl của các lực tác dụng lên nó bằng vectơ-không.','Đúng','Điều kiện cân bằng: hợp lực bằng vectơ-không.'),
+  tf('4d','Cặp lực và phản lực không cân bằng nhau vì chúng đặt vào hai vật khác nhau.','Đúng','Hai lực của cặp tương tác đặt vào hai vật khác nhau.'),
  ]},
- { id:5, part:"C. Làm theo bước", title:"Tốc độ và vận tốc trung bình", stem:"Học sinh đi 100 m về phía đông trong 25 s, rồi quay lại 20 m về phía tây trong 15 s.", items:[
-  n("5.1","Bước 1: Quãng đường s = 100 + 20 = ? (m)","120",["96", "150", "125"],["120", "120 m", "120m"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("5.2","Bước 1: Độ dịch chuyển d = 100 − 20 = ? (m, về phía đông)","80",["64", "100", "85"],["80", "80 m", "80m"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("5.3","Bước 1: Thời gian t = 25 + 15 = ? (s)","40",["32", "50", "45"],["40", "40 s", "40s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("5.4","Kết quả: Tốc độ trung bình = s/t = ? (m/s)","3",["2,4", "3,8", "5"],["3", "3 m/s", "3m/s", "3,0", "3.0"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("5.5","Kết quả: Vận tốc trung bình = d/t = ? (m/s)","2",["1,6", "2,5", "4"],["2", "2 m/s", "2m/s", "2,0", "2.0"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:5,part:'C. Bài tập cốt lõi sát đề',title:'Tốc độ trung bình và vận tốc trung bình',stem:'Một học sinh đi thẳng 100 m về phía đông hết 25 s, rồi quay lại đi 20 m về phía tây hết 15 s. Tính tốc độ trung bình và vận tốc trung bình trong cả hành trình.',items:[
+  c('5a','Tốc độ trung bình = s/t = ? (m/s)',['2 m/s','2,5 m/s','3 m/s','4,8 m/s','6 m/s','8 m/s'],'3 m/s','s = 100 + 20 = 120 m; t = 40 s; tốc độ trung bình = s/t.'),
+  c('5b','Vận tốc trung bình = d/t = ? (m/s, hướng về phía đông)',['3 m/s','20 m/s','1 m/s','4 m/s','2 m/s','-2 m/s'],'2 m/s','d = +100 − 20 = 80 m về phía đông; vận tốc trung bình = d/t.'),
  ]},
- { id:6, part:"C. Làm theo bước", title:"Cộng vận tốc xuôi dòng", stem:"Ca nô đi xuôi dòng, vận tốc so với nước 7 m/s, dòng nước 2 m/s, đoạn sông 180 m.", items:[
-  c("6.1","Bước 1: Ca nô đi xuôi dòng nên vận tốc so với bờ bằng … vận tốc của ca nô so với nước và vận tốc của nước so với bờ.",["hiệu", "tổng", "tích", "thương"],"tổng","Cách nhận dạng: xuôi dòng thì cộng vận tốc, ngược dòng thì trừ. Kiểm tra: vận tốc so với bờ khi xuôi dòng phải lớn hơn vận tốc so với nước."),
-  n("6.2","Kết quả: Vận tốc của ca nô so với bờ v = 7 + 2 = ? (m/s)","9",["7,2", "11,2", "11"],["9", "9 m/s", "9m/s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("6.3","Kết quả: Thời gian t = s/v = 180/9 = ? (s)","20",["16", "25", "10"],["20", "20 s", "20s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:6,part:'C. Bài tập cốt lõi sát đề',title:'Vận tốc từ đồ thị độ dịch chuyển – thời gian',stem:'Đồ thị d–t gồm đoạn thẳng từ điểm (0 s; 10 m) đến điểm (6 s; 40 m), sau đó là đoạn nằm ngang từ 6 s đến 9 s.',items:[
+  c('6a','Vận tốc trong 6 giây đầu v = (40 − 10)/(6 − 0) = ? (m/s)',['1,7 m/s','3,3 m/s','4,4 m/s','5 m/s','6,7 m/s','30 m/s'],'5 m/s','Độ dốc Δd/Δt là vận tốc.'),
+  c('6b','Từ 6 s đến 9 s, vật chuyển động thế nào?',['Nhanh dần đều','Chuyển động nhanh dần rồi chậm dần','Quay lại vị trí ban đầu','Thẳng đều với vận tốc 5 m/s','Chậm dần đều','Đứng yên'],'Đứng yên','Đồ thị d–t nằm ngang: độ dịch chuyển không đổi.'),
  ]},
- { id:7, part:"C. Làm theo bước", title:"Đồ thị độ dịch chuyển – thời gian", stem:"Đồ thị d–t từ (0 s; 10 m) đến (6 s; 40 m), sau đó nằm ngang đến 9 s.", items:[
-  c("7.1","Bước 1: Độ dốc của đồ thị d–t cho biết đại lượng nào?",["Gia tốc", "Vận tốc", "Quãng đường", "Vị trí ban đầu"],"Vận tốc","Cách 1: v = Δd/Δt từ hai điểm đầu–cuối đoạn thẳng. Cách 2: nhìn độ dốc — dốc càng lớn càng nhanh, đoạn nằm ngang thì v = 0."),
-  n("7.2","Kết quả: Vận tốc trong 6 giây đầu v = (40 − 10)/(6 − 0) = ? (m/s)","5",["4", "6,2", "7"],["5", "5 m/s", "5m/s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  c("7.3","Từ 6 s đến 9 s đồ thị nằm ngang, vận tốc bằng bao nhiêu?",["2 m/s", "0 m/s", "5 m/s", "10 m/s"],"0 m/s","Đồ thị d–t nằm ngang nghĩa là độ dịch chuyển không đổi, vật đứng yên nên vận tốc bằng 0."),
-  c("7.4","Từ 6 s đến 9 s, vật chuyển động thế nào?",["Nhanh dần đều", "Chậm dần đều", "Đứng yên", "Thẳng đều với vận tốc 5 m/s"],"Đứng yên","Cách 1: v = Δd/Δt từ hai điểm đầu–cuối đoạn thẳng. Cách 2: nhìn độ dốc — dốc càng lớn càng nhanh, đoạn nằm ngang thì v = 0."),
+ {id:7,part:'C. Bài tập cốt lõi sát đề',title:'Xe máy khởi hành từ trạng thái nghỉ, chuyển động thẳng nhanh dần đều với a = 1,5 m/s² trong 8 s',stem:'Vật chuyển động thẳng không đổi chiều nên |d| = s, với d là độ dịch chuyển và s là quãng đường đi được.',items:[
+  c('7a','Vận tốc sau 8 s: v = v₀ + a·t = 0 + 1,5 × 8 = ? (m/s)',['5,3 m/s','6 m/s','9,5 m/s','10,5 m/s','12 m/s','24 m/s'],'12 m/s','Mỗi giây vận tốc tăng thêm a.'),
+  c('7b','Độ dịch chuyển sau 8 s: d = v₀·t + ½·a·t² = 0 + ½ × 1,5 × 8² = ? (m)',['12 m','24 m','36 m','48 m','64 m','96 m'],'48 m','Kiểm tra bằng vận tốc trung bình ((0+12)/2) × 8.'),
  ]},
- { id:8, part:"C. Làm theo bước", title:"Vận tốc khi tăng tốc", stem:"Vật khởi hành từ nghỉ, gia tốc 1,5 m/s² trong 8 s.", items:[
-  c("8.1","Bước 2: Công thức cần dùng là:",["v = v₀ + a·t", "d = v₀·t + ½·a·t²", "v² − v₀² = 2·a·d", "F = m·a"],"v = v₀ + a·t","Cách 1: v = v₀ + a·t với v₀ = 0. Cách kiểm tra: mỗi giây vận tốc tăng thêm a (m/s), sau t giây tăng a·t."),
-  n("8.2","Kết quả: v = 0 + 1,5 × 8 = ? (m/s)","12",["9,6", "15", "14"],["12", "12 m/s", "12m/s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:8,part:'C. Bài tập cốt lõi sát đề',title:'Hệ thức độc lập thời gian',stem:'Vật chuyển động thẳng nhanh dần đều, vận tốc tăng từ 6 m/s lên 14 m/s với gia tốc 2 m/s². Tính độ dịch chuyển d (đề không cho thời gian). Vật chuyển động thẳng không đổi chiều nên |d| = s.',items:[
+  c('8a','Đề không cho thời gian t nên dùng hệ thức nào?',['P = m·g','v = v₀ + a·t','v² − v₀² = 2·a·d','ΣF = m·a','d = v₀·t + ½·a·t²','F_hl = √(F₁² + F₂²)'],'v² − v₀² = 2·a·d','Không cho thời gian thì dùng hệ thức độc lập thời gian.'),
+  c('8b','Độ dịch chuyển d = (14² − 6²)/(2 × 2) = ? (m)',['2 m','4 m','20 m','40 m','58 m','80 m'],'40 m','Nhớ bình phương vận tốc và hệ số 2.'),
  ]},
- { id:9, part:"C. Làm theo bước", title:"Độ dịch chuyển khi tăng tốc", stem:"Cùng chuyển động Câu 8: từ nghỉ, a = 1,5 m/s², t = 8 s.", items:[
-  c("9.1","Sắp xếp bước giải: Bước 1 là bước nào?",["Tóm tắt: v₀ = 0 m/s; a = 1,5 m/s²; t = 8 s", "Chọn công thức: d = v₀·t + ½·a·t²", "Thay số vào công thức rồi tính d"],"Tóm tắt: v₀ = 0 m/s; a = 1,5 m/s²; t = 8 s","Thứ tự trình bày: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  c("9.2","Bước 2: Công thức cần dùng là:",["v = v₀ + a·t", "d = v₀·t + ½·a·t²", "v² − v₀² = 2·a·d", "P = m·g"],"d = v₀·t + ½·a·t²","Cách 1: s = v₀·t + ½·a·t². Cách 2 kiểm tra: s = vận tốc trung bình × t = ((v₀+v)/2)·t."),
-  c("9.3","Sắp xếp bước giải: Bước 2 là bước nào?",["Tóm tắt: v₀ = 0 m/s; a = 1,5 m/s²; t = 8 s", "Chọn công thức: d = v₀·t + ½·a·t²", "Thay số vào công thức rồi tính d"],"Chọn công thức: d = v₀·t + ½·a·t²","Thứ tự trình bày: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("9.4","Kết quả: d = 0 + ½ × 1,5 × 8² = ? (m)","48",["38,4", "60", "53"],["48", "48 m", "48m"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  c("9.5","Sắp xếp bước giải: Bước 3 là bước nào?",["Tóm tắt: v₀ = 0 m/s; a = 1,5 m/s²; t = 8 s", "Chọn công thức: d = v₀·t + ½·a·t²", "Thay số vào công thức rồi tính d"],"Thay số vào công thức rồi tính d","Thứ tự trình bày: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:9,part:'C. Bài tập cốt lõi sát đề',title:'Định luật II Newton — trọng lượng — lực căng',stem:'a) Lực không đổi tác dụng lên vật 6 kg làm vật chuyển động với gia tốc 2,5 m/s². Tính độ lớn của lực. b) Vật 7 kg treo đứng yên cân bằng, g = 10 m/s². Tính trọng lượng và lực căng của dây treo.',items:[
+  c('9a','Hợp lực ΣF = F_hl = m·a = 6 × 2,5 = ? (N)',['2,4 N','3,5 N','8,5 N','15 N','30 N','60 N'],'15 N','ΣF = F_hl = m·a.'),
+  c('9b','Vật treo cân bằng nên lực căng T = P = m·g = 7 × 10 = ? (N)',['0 N','7 N','17 N','35 N','70 N','140 N'],'70 N','Khối lượng đo bằng kg, trọng lượng P = m·g đo bằng N.'),
  ]},
- { id:10, part:"C. Làm theo bước", title:"Hệ thức độc lập thời gian", stem:"Vật tăng tốc từ 6 m/s lên 14 m/s, a = 2 m/s², không cho thời gian.", items:[
-  c("10.1","Bước 1: Đề không cho thời gian t nên dùng hệ thức nào?",["v = v₀ + a·t", "d = v₀·t + ½·a·t²", "v² − v₀² = 2·a·d", "F = m·a"],"v² − v₀² = 2·a·d","Dấu hiệu nhận dạng: đề không cho thời gian → dùng hệ thức độc lập v² − v₀² = 2·a·s. Lỗi hay gặp: quên hệ số 2 hoặc quên bình phương vận tốc."),
-  n("10.2","Kết quả: d = (14² − 6²)/(2 × 2) = ? (m)","40",["32", "50", "45"],["40", "40 m", "40m"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:10,part:'C. Bài tập cốt lõi sát đề',title:'Hợp lực hai lực vuông góc — lực ma sát trượt',stem:'a) Hai lực đồng quy F₁ = 5 N và F₂ = 12 N vuông góc với nhau. Tính độ lớn hợp lực F_hl. b) Vật 10 kg trượt trên mặt sàn nằm ngang, hệ số ma sát trượt μₜ = 0,2, g = 10 m/s². Tính lực ma sát trượt.',items:[
+  c('10a','Hợp lực hai lực vuông góc F_hl = √(5² + 12²) = ? (N)',['7 N','8,5 N','12 N','13 N','17 N','60 N'],'13 N','Hai lực vuông góc dùng Pythagore, nhớ bộ ba 5–12–13.'),
+  c('10b','Lực ma sát trượt Fₘₛₜ = μₜ·m·g = 0,2 × 10 × 10 = ? (N)',['2 N','10 N','20 N','40 N','50 N','100 N'],'20 N','Trên sàn ngang N = P = m·g, rồi Fₘₛₜ = μₜ·N.'),
  ]},
- { id:11, part:"C. Làm theo bước", title:"Định luật II Newton và trọng lượng", stem:"Lấy g = 10 m/s². ΣF = Fₕₗ = m·a.", items:[
-  n("11.1","Kết quả: F = m·a = 6 × 2,5 = ? (N)","15",["12", "18,8", "17"],["15", "15 N", "15N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("11.2","Kết quả: Trọng lượng P = m·g = 7 × 10 = ? (N)","70",["56", "87,5", "75"],["70", "70 N", "70N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("11.3","Vật treo cân bằng nên lực căng T = P = ? (N)","70",["56", "87,5", "75"],["70", "70 N", "70N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:11,part:'D. Trắc nghiệm tình huống',title:'Trắc nghiệm tình huống sát đề',stem:'Mỗi ý có 6 đáp án, chọn 1 đáp án đúng nhất. Nhìn bốn hình nhỏ 11.1–11.4 trước khi chọn.',items:[
+  c('11.1','Gia tốc là đại lượng đặc trưng cho',['tốc độ của vật tại một thời điểm.','sự thay đổi vị trí của vật theo thời gian.','sự biến thiên nhanh hay chậm của vận tốc theo thời gian.','sự nhanh hay chậm của chuyển động.','vị trí ban đầu và vị trí kết thúc của vật.','quãng đường vật đi được trong một đơn vị thời gian.'],'sự biến thiên nhanh hay chậm của vận tốc theo thời gian.','Gia tốc gắn với biến thiên vận tốc theo thời gian.'),
+  c('11.2','Ô tô đang lùi theo chiều âm của trục tọa độ thì người lái hãm phanh, xe chậm dần đều. Trong giai đoạn xe còn chuyển động, dấu của gia tốc a và vận tốc v là',['a > 0 và v < 0.','a < 0 và v > 0.','a > 0 và v > 0.','a < 0 và v < 0.','a = 0 và v < 0.','a > 0 và v = 0.'],'a > 0 và v < 0.','Xe lùi v < 0; hãm phanh chậm dần nên a trái dấu v.'),
+  c('11.3','Xe trượt đang chuyển động thẳng đều trên mặt băng nhẵn, hợp lực ΣF = F_hl tác dụng lên xe bằng 0. Xe sẽ',['chuyển động chậm dần nếu không có lực đẩy.','dừng lại ngay lập tức.','tiếp tục chuyển động thẳng đều với vận tốc không đổi.','đổi hướng chuyển động nhưng giữ nguyên tốc độ.','chuyển động nhanh dần theo hướng ban đầu.','chuyển động chậm dần rồi dừng lại.'],'tiếp tục chuyển động thẳng đều với vận tốc không đổi.','Hợp lực bằng 0 thì vận tốc không đổi.'),
+  c('11.4','Treo vật nặng bằng sợi dây nhẹ, không dãn đang căng. Phát biểu đúng về lực căng dây là',['Lực căng chỉ tác dụng lên vật treo, không tác dụng lên điểm treo.','Lực căng chỉ xuất hiện khi dây bị chùng.','Lực căng lớn nhất ở đầu trên, nhỏ nhất ở đầu dưới của dây.','Lực căng có phương vuông góc với sợi dây.','Lực căng có phương dọc theo sợi dây và có độ lớn bằng nhau tại mọi điểm trên dây.','Lực căng có độ lớn bằng trọng lượng của dây.'],'Lực căng có phương dọc theo sợi dây và có độ lớn bằng nhau tại mọi điểm trên dây.','Dây nhẹ, không dãn: lực căng dọc theo dây.'),
  ]},
- { id:12, part:"C. Làm theo bước", title:"Hợp lực vuông góc và ma sát", stem:"Hai lực vuông góc 6 N và 8 N. Vật 10 kg trên sàn ngang, μₜ = 0,2, g = 10 m/s².", items:[
-  n("12.1","Kết quả: F = √(6² + 8²) = ? (N)","10",["8", "12,5", "12"],["10", "10 N", "10N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("12.2","Bước 1: Phản lực N = P = m·g = 10 × 10 = ? (N)","100",["80", "125", "105"],["100", "100 N", "100N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("12.3","Kết quả: Fₘₛₜ = μₜ·N = 0,2 × 100 = ? (N)","20",["16", "25", "10"],["20", "20 N", "20N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
+ {id:12,part:'E. Gần đề thi',title:'Đúng/Sai: ô tô hãm phanh',stem:'Ô tô khối lượng 800 kg đang chuyển động thẳng đều với tốc độ 36 km/h thì hãm phanh, chậm dần đều với gia tốc có độ lớn 2,5 m/s² cho đến khi dừng hẳn. Chọn chiều dương là chiều chuyển động, a = −2,5 m/s².',items:[
+  tf('12a','Tốc độ ban đầu của ô tô là 10 m/s.','Đúng','Đổi km/h sang m/s bằng cách chia 3,6.'),
+  tf('12b','Thời gian hãm phanh đến khi dừng hẳn là 4 s.','Đúng','t = (0 − 10)/(−2,5).'),
+  tf('12c','Quãng đường ô tô đi thêm đến khi dừng hẳn là 40 m.','Sai','Quãng đường hãm là 20 m.'),
+  tf('12d','Độ lớn hợp lực hãm F_hl tác dụng lên ô tô là 2 000 N.','Đúng','F = m·|a| = 800 × 2,5.'),
  ]},
- { id:13, part:"D. Vận dụng", title:"Định nghĩa gia tốc", stem:"Chọn đáp án đúng nhất.", items:[
-  c("13.1","Gia tốc là đại lượng đặc trưng cho",["sự nhanh hay chậm của chuyển động.", "sự biến thiên nhanh hay chậm của vận tốc theo thời gian.", "quãng đường vật đi được trong một đơn vị thời gian.", "vị trí ban đầu và vị trí kết thúc của vật."],"sự biến thiên nhanh hay chậm của vận tốc theo thời gian.","Từ khóa: gia tốc gắn với sự biến thiên của vận tốc theo thời gian, không phải độ nhanh của chuyển động."),
+ {id:13,part:'E. Gần đề thi',title:'Đúng/Sai: kéo vật trên mặt sàn có ma sát',stem:'Vật khối lượng 3 kg nằm trên mặt sàn nằm ngang. Kéo vật bằng lực nằm ngang F = 9 N thì vật chuyển động thẳng đều. Lấy g = 10 m/s².',items:[
+  tf('13a','Trọng lượng của vật là 30 N và phản lực của sàn cũng là 30 N.','Đúng','P = N = m·g trên sàn ngang.'),
+  tf('13b','Lực ma sát trượt tác dụng lên vật có độ lớn 9 N.','Đúng','Thẳng đều nên hợp lực bằng 0, lực kéo bằng ma sát.'),
+  tf('13c','Nếu tăng lực kéo lên 18 N, vật nhanh dần đều với gia tốc 3 m/s².','Đúng','a = (18 − 9)/3.'),
+  tf('13d','Lực kéo F và trọng lực P là cặp lực và phản lực theo Định luật III Newton.','Sai','Cặp lực và phản lực phải đặt vào hai vật khác nhau.'),
  ]},
- { id:14, part:"D. Vận dụng", title:"Dấu vận tốc và gia tốc", stem:"Xe lùi theo chiều âm và hãm phanh chậm dần.", items:[
-  c("14.1","Ô tô đang lùi theo chiều âm của trục tọa độ thì người lái hãm phanh, xe chậm dần đều. Trong giai đoạn xe còn chuyển động, dấu của gia tốc a và vận tốc v là",["a < 0 và v < 0.", "a > 0 và v > 0.", "a > 0 và v < 0.", "a < 0 và v > 0."],"a > 0 và v < 0.","Lập bảng dấu: xe lùi v < 0, hãm phanh chậm dần nên a trái dấu v, tức a > 0 và a·v < 0."),
- ]},
- { id:15, part:"D. Vận dụng", title:"Hợp lực bằng không", stem:"Xe chuyển động thẳng đều, ΣF = Fₕₗ = 0.", items:[
-  c("15.1","Xe trượt đang chuyển động thẳng đều trên mặt băng nhẵn, hợp lực tác dụng lên xe bằng 0. Xe sẽ",["dừng lại ngay lập tức.", "chuyển động chậm dần rồi dừng lại.", "tiếp tục chuyển động thẳng đều với vận tốc không đổi.", "chuyển động nhanh dần theo hướng ban đầu."],"tiếp tục chuyển động thẳng đều với vận tốc không đổi.","Hợp lực bằng 0 không có nghĩa vật dừng lại; vật giữ nguyên vận tốc đang có (Định luật I Newton)."),
- ]},
- { id:16, part:"D. Vận dụng", title:"Lực căng dây", stem:"Dây nhẹ, không dãn, đang căng.", items:[
-  c("16.1","Treo vật nặng bằng sợi dây nhẹ, không dãn đang căng. Phát biểu đúng về lực căng dây là",["Lực căng có phương vuông góc với sợi dây.", "Lực căng lớn nhất ở đầu trên, nhỏ nhất ở đầu dưới của dây.", "Lực căng có phương dọc theo sợi dây và có độ lớn bằng nhau tại mọi điểm trên dây.", "Lực căng chỉ xuất hiện khi dây bị chùng."],"Lực căng có phương dọc theo sợi dây và có độ lớn bằng nhau tại mọi điểm trên dây.","Dây nhẹ, không dãn: lực căng dọc theo dây, độ lớn bằng nhau tại mọi điểm trên dây."),
- ]},
- { id:17, part:"E. Gần đề thi", title:"Ô tô hãm phanh", stem:"Ô tô 800 kg chạy 36 km/h, hãm phanh |a| = 2,5 m/s² đến khi dừng.", items:[
-  n("17.1","Khung tính: Tốc độ ban đầu v₀ = 36/3,6 = ? (m/s)","10",["8", "12,5", "12"],["10", "10 m/s", "10m/s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("17.2","Khung tính: Thời gian hãm phanh t = (0 − 10)/(−2,5) = ? (s)","4",["3,2", "5", "6"],["4", "4 s", "4s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("17.3","Khung tính: Quãng đường đi thêm s = (0 − 100)/(−5) = ? (m)","20",["16", "25", "10"],["20", "20 m", "20m"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("17.4","Khung tính: Hợp lực hãm F = m·|a| = 800 × 2,5 = ? (N)","2000",["1600", "2500", "2005"],["2000", "2 000", "2000 N", "2 000 N", "2000N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  tf("17.5","Tốc độ ban đầu của ô tô là 10 m/s.","Đúng","Cách 1: đổi km/h sang m/s bằng cách chia 3,6; chọn chiều dương là chiều chuyển động nên a âm. Cách 2 kiểm tra quãng đường: s = ((v₀+v)/2)·t = ((10+0)/2)×4 = 20 m. Lực hãm F = m·|a|."),
-  tf("17.6","Thời gian hãm phanh đến khi dừng hẳn là 4 s.","Đúng","Cách 1: đổi km/h sang m/s bằng cách chia 3,6; chọn chiều dương là chiều chuyển động nên a âm. Cách 2 kiểm tra quãng đường: s = ((v₀+v)/2)·t = ((10+0)/2)×4 = 20 m. Lực hãm F = m·|a|."),
-  tf("17.7","Quãng đường ô tô đi thêm đến khi dừng hẳn là 40 m.","Sai","Cách 1: đổi km/h sang m/s bằng cách chia 3,6; chọn chiều dương là chiều chuyển động nên a âm. Cách 2 kiểm tra quãng đường: s = ((v₀+v)/2)·t = ((10+0)/2)×4 = 20 m. Lực hãm F = m·|a|."),
-  tf("17.8","Độ lớn hợp lực hãm tác dụng lên ô tô là 2 000 N.","Đúng","Cách 1: đổi km/h sang m/s bằng cách chia 3,6; chọn chiều dương là chiều chuyển động nên a âm. Cách 2 kiểm tra quãng đường: s = ((v₀+v)/2)·t = ((10+0)/2)×4 = 20 m. Lực hãm F = m·|a|."),
- ]},
- { id:18, part:"E. Gần đề thi", title:"Kéo vật trên sàn có ma sát", stem:"Vật 3 kg kéo ngang 9 N thì thẳng đều, g = 10 m/s².", items:[
-  n("18.1","Khung tính: Trọng lượng P = m·g = 3 × 10 = ? (N)","30",["24", "37,5", "35"],["30", "30 N", "30N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("18.2","Khung tính: Vật thẳng đều nên lực ma sát trượt Fₘₛₜ = F = ? (N)","9",["7,2", "11,2", "11"],["9", "9 N", "9N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("18.3","Khung tính: Nếu tăng lực kéo lên 18 N, gia tốc a = (18 − 9)/3 = ? (m/s²)","3",["2,4", "3,8", "5"],["3", "3 m/s²", "3 m/s2", "3m/s²"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  tf("18.4","Trọng lượng của vật là 30 N và phản lực của sàn cũng là 30 N.","Đúng","Vật thẳng đều → hợp lực bằng 0 → lực kéo bằng lực ma sát. Khi tăng lực kéo: a = (F − Fₘₛₜ)/m. Cặp lực và phản lực phải đặt vào hai vật khác nhau."),
-  tf("18.5","Lực ma sát trượt tác dụng lên vật có độ lớn 9 N.","Đúng","Vật thẳng đều → hợp lực bằng 0 → lực kéo bằng lực ma sát. Khi tăng lực kéo: a = (F − Fₘₛₜ)/m. Cặp lực và phản lực phải đặt vào hai vật khác nhau."),
-  tf("18.6","Nếu tăng lực kéo lên 18 N, vật nhanh dần đều với gia tốc 2 m/s².","Sai","Vật thẳng đều → hợp lực bằng 0 → lực kéo bằng lực ma sát. Khi tăng lực kéo: a = (F − Fₘₛₜ)/m. Cặp lực và phản lực phải đặt vào hai vật khác nhau."),
-  tf("18.7","Lực kéo F và trọng lực P là cặp lực và phản lực theo Định luật III Newton.","Sai","Vật thẳng đều → hợp lực bằng 0 → lực kéo bằng lực ma sát. Khi tăng lực kéo: a = (F − Fₘₛₜ)/m. Cặp lực và phản lực phải đặt vào hai vật khác nhau."),
- ]},
- { id:19, part:"E. Gần đề thi", title:"Tự luận theo khung: tăng tốc", stem:"Ô tô từ nghỉ, nhanh dần đều a = 1,6 m/s² trong 5 s. Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận.", items:[
-  n("19.1","Vận tốc sau 5 s: v = v₀ + a·t = 0 + 1,6 × 5 = ? (m/s)","8",["6,4", "10", "4"],["8", "8 m/s", "8m/s"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("19.2","Quãng đường sau 5 s: d = v₀·t + ½·a·t² = 0 + ½ × 1,6 × 5² = ? (m)","20",["16", "25", "10"],["20", "20 m", "20m"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  c("19.3","Chọn câu kết luận trình bày đúng và đầy đủ nhất:",["Vậy vận tốc là 8, quãng đường là 20.", "Sau 5 s, ô tô đạt vận tốc 8 m/s và đi được quãng đường 20 m.", "Kết quả: v = 8 m/s.", "Ô tô đi được 20 m."],"Sau 5 s, ô tô đạt vận tốc 8 m/s và đi được quãng đường 20 m.","Câu kết luận phải nêu đủ cả hai kết quả kèm đơn vị và mốc thời gian."),
- ]},
- { id:20, part:"E. Gần đề thi", title:"Tự luận theo khung: đèn treo hai dây", stem:"Đèn 2,5 kg treo cân bằng, OA nằm ngang, OB nghiêng 30° so với phương ngang, g = 10 m/s².", items:[
-  n("20.1","Bước 1: Trọng lượng của đèn P = m·g = 2,5 × 10 = ? (N)","25",["20", "31,2", "30"],["25", "25 N", "25N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("20.2","Bước 3: Thành phần đứng của TB cân bằng trọng lượng: TB = P/sin(30°) = 25/0,5 = ? (N)","50",["40", "62,5", "55"],["50", "50 N", "50N"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  n("20.3","Bước 4: TA = TB·cos(30°) = 50 × (√3/2) ≈ ? (N, làm tròn một chữ số thập phân)","43,3",["34,6", "54,1", "48,3"],["43,3", "43.3", "43,3 N", "43.3 N", "43,3N", "43,30", "43.30"],"Làm theo khung: Tóm tắt → Công thức → Thay số → Kết quả kèm đơn vị → Kết luận."),
-  { id:'20.4', label:'Viết một câu kết luận đầy đủ, có số liệu và đơn vị:', kind:'text', answer:'', hint:'Viết đủ lực căng của hai dây OA và OB, kèm đơn vị N.' },
+ {id:14,part:'E. Gần đề thi',title:'Tự luận khung ngắn: vật treo cân bằng bằng hai sợi dây',stem:'Đèn khối lượng m = 2,5 kg treo cân bằng nhờ dây OA nằm ngang và dây OB nghiêng 30° so với trần nhà nằm ngang; đèn nối vào nút O bằng đoạn dây thẳng đứng ngắn. Kí hiệu T_A là lực căng của dây OA, T_B là lực căng của dây OB. Lấy g = 10 m/s². Khung trình bày ngắn: Tóm tắt → phân tích lực → điều kiện cân bằng → kết quả kèm đơn vị → kết luận.',items:[
+  c('14a','Thành phần đứng của T_B cân bằng trọng lượng: T_B = P/sin(30°) = 25/0,5 = ? (N)',['12,5 N','25 N','28,9 N','43,3 N','50 N','86,6 N'],'50 N','P = 25 N; T_B·sin(30°) = P.'),
+  c('14b','T_A = T_B·cos(30°) = 50 × (√3/2) ≈ ? (N, làm tròn một chữ số thập phân)',['25 N','28,9 N','43,3 N','50 N','57,7 N','86,6 N'],'43,3 N','Thành phần ngang của T_B cân bằng T_A.'),
+  {id:'14c',label:'Kết luận (bắt buộc chọn trước khi nộp): Kéo/chạm chọn câu kết luận trình bày đúng và đầy đủ nhất:',kind:'text',options:['Vậy trọng lượng của đèn là 25 N nên hai dây cùng chịu lực 25 N.','Vậy lực căng của dây OB là 50 N và của dây OA là 43,3 N.','Vậy lực căng là 50 và 43,3.','Vậy lực căng của dây OB là 43,3 N và của dây OA là 50 N.','Vậy lực căng của dây OB là 50 N.','Vậy lực căng của dây OA là 43,3 N.'],answer:'Vậy lực căng của dây OB là 50 N và của dây OA là 43,3 N.',hint:'Câu kết luận bắt buộc chọn trước khi nộp. Câu này không tính điểm ý; giáo viên xem cách trình bày của em.'},
  ]},
 ]
+export const totalItems = questions.reduce((sum,q)=>sum+q.items.length,0)
+export const conclusionItemId = '14c'
+
+export interface ClassStudent { id: string; name: string; order: number }
+// Danh sách lớp 10A theo thứ tự sổ điểm để bảng giáo viên hiện đủ đã nộp/chưa nộp.
+// Chỉ tên + ID học sinh, không chứa mật khẩu.
+export const classRoster: ClassStudent[] = [
+ ['10A2627LEVANQUOCAN','Lê Văn Quốc An'],['10A2627NGOQUOCAN','Ngô Quốc An'],
+ ['10A2627BAO','Đồng Gia Bảo'],['10A2627BANG','Nguyễn Khánh Băng'],
+ ['10A2627CHAU','Nguyễn Ngọc Châu'],['10A2627DUY','Đào Nhựt Duy'],
+ ['10A2627DOAN','Hồ Mạnh Đoàn'],['10A2627DONG','Phùng Hiểu Đông'],
+ ['10A2627GIAHAN','Đặng Gia Hân'],['10A2627MINHHAN','Trần Thị Minh Hân'],
+ ['10A2627KHANG','Lê Vĩnh Khang'],['10A2627KHOI','Nguyễn Đăng Khôi'],
+ ['10A2627THANHLOC','Đỗ Thanh Lộc'],['10A2627TANLOC','Lê Tấn Lộc'],
+ ['10A2627MINH','Nguyễn Gia Minh'],['10A2627MY','Lê Tuyết Mỵ'],
+ ['10A2627NGAN','Nguyễn Ngọc Ngân'],['10A2627NGHI','Lê Quang Nghị'],
+ ['10A2627QUOCNHAN','Lý Quốc Nhân'],['10A2627HOANGNHAN','Nguyễn Huỳnh Hoàng Nhân'],
+ ['10A2627OANH','Mã Kim Oanh'],['10A2627PHUC','Nguyễn Thanh Phúc'],
+ ['10A2627PHUNG','Nguyễn Kim Phụng'],['10A2627TAN','Trang Hữu Tấn'],
+ ['10A2627THAM','Trần Hồng Thắm'],['10A2627THINH','Trần Phước Thịnh'],
+ ['10A2627TRIET','Trần Nguyễn Minh Triết'],['10A2627TRONG','Trương Hiếu Trọng'],
+ ['10A2627TUAN','Nguyễn Tuấn'],['10A2627THAOVY','Nguyễn Thị Thảo Vy'],
+ ['10A2627TUONGVY','Võ Lê Tường Vy'],['10A2627XUYEN','Huỳnh Tấn Xuyên'],
+].map(([id,name],index)=>({id,name,order:index+1}))
+export const demoStudentIds = ['demo123','hs-mau-01','hs-mau-02','hs-mau-03']
 
 export const totalGraded = questions.reduce((sum,q)=>sum+q.items.filter(i=>i.kind!=='text').length,0)
 export const teacherId = 'liemlt2'
+// Mật khẩu giáo viên MẪU/DEMO, chỉ dùng khi máy chủ chưa nối xác thực giáo viên
+// (chưa đặt TEACHER_PASSWORD_HASH + AUTH_SECRET trên Vercel). Đây không phải mật khẩu thật:
+// ai đọc mã nguồn cũng thấy, nên trước khi dùng thật phải đặt biến máy chủ để máy chủ kiểm tra.
+export const teacherSamplePassword = 'matkhau-mau-giao-vien'
 export interface SampleStudent { id: string; name: string; password: string }
 // Chỉ tài khoản mẫu/demo. Mật khẩu thật không nằm trong mã nguồn; khi nối máy chủ,
 // xác thực qua /api/auth bằng biến môi trường phía máy chủ.

@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:answers": "node scripts/test-answer-recognition.mjs",
+    "test:distractors": "node scripts/test-distractors.mjs",
+    "build:apps-script": "node scripts/build-apps-script.mjs",
+    "test:api": "node scripts/test-api-receipt.mjs"
   },
   "dependencies": {
     "html2canvas": "^1.4.1",

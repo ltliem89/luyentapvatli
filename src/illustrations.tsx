@@ -1,4 +1,4 @@
-// Hình minh họa hiện tượng cho 20 câu ôn tập Vật lí 10.
+// Hình minh họa hiện tượng cho bài rút gọn 14 câu/44 ý Vật lí 10.
 // Vẽ bằng khối hình đơn giản trong web, không dùng ảnh ngoài, không ghi đáp án số.
 // Luyện tập: hình + bảng + khung 5 bước + nhãn gợi ý. Kiểm tra: chỉ hình hiện tượng tối thiểu,
 // giữ dữ kiện và trục chiều dương cần thiết, gỡ bảng/khung/nhãn gợi phương pháp.
@@ -73,7 +73,7 @@ const tables: Record<number, TableRow[]> = {
   12: [
     { symbol: '5 N, 12 N', meaning: 'hai lực vuông góc', unit: 'N', kind: 'Đã biết' },
     { symbol: 'm, μₜ', meaning: 'khối lượng, hệ số ma sát trượt', unit: 'kg, —', kind: 'Đã biết' },
-    { symbol: 'Fₕₗ, Fₘₛₜ', meaning: 'hợp lực, lực ma sát trượt', unit: 'N', kind: 'Cần tìm' },
+    { symbol: 'ΣF = Fₕₗ, Fₘₛₜ', meaning: 'hợp lực, lực ma sát trượt', unit: 'N', kind: 'Cần tìm' },
   ],
   13: [
     { symbol: 'Δv', meaning: 'độ thay đổi vận tốc', unit: 'm/s', kind: 'Đã biết' },
@@ -243,6 +243,32 @@ function Speedo({ cx, cy, value, angle = 0 }: { cx: number; cy: number; value: s
 
 function Figure({ id, practice }: { id: number; practice: boolean }) {
   const hint = practice
+  if (id === 11) {
+    return (
+      <g>
+        <rect x={14} y={14} width={160} height={62} rx={10} fill="#eff6ff" stroke={BLUE} strokeWidth={2} />
+        <text x={26} y={38} fontSize={14} fontWeight={800} fill={INK}>11.1  a = Δv/Δt</text>
+        <Arrow x1={34} y1={58} x2={82} y2={58} color={BLUE} label="v₀" />
+        <Arrow x1={104} y1={58} x2={158} y2={58} color={BLUE} label="v" />
+        <rect x={186} y={14} width={160} height={62} rx={10} fill="#fff7ed" stroke={ORANGE} strokeWidth={2} />
+        <text x={198} y={38} fontSize={14} fontWeight={800} fill={INK}>11.2  trục + →</text>
+        <Car x={266} y={62} flip />
+        <Arrow x1={238} y1={52} x2={204} y2={52} color={BLUE} label="v" labelDx={-4} labelDy={-6} labelAnchor="end" />
+        <Arrow x1={292} y1={52} x2={332} y2={52} color={RED} label="a" />
+        <rect x={14} y={88} width={160} height={62} rx={10} fill="#f0fdf4" stroke={GREEN} strokeWidth={2} />
+        <text x={26} y={112} fontSize={14} fontWeight={800} fill={INK}>11.3  ΣF = F_hl = 0</text>
+        <line x1={24} y1={140} x2={164} y2={140} stroke={BLUE} strokeWidth={3} />
+        <Car x={78} y={128} />
+        <Arrow x1={116} y1={118} x2={158} y2={118} color={BLUE} label="v" />
+        <rect x={186} y={88} width={160} height={62} rx={10} fill="#fdf2f8" stroke="#db2777" strokeWidth={2} />
+        <text x={198} y={112} fontSize={14} fontWeight={800} fill={INK}>11.4  dây căng</text>
+        <line x1={266} y1={96} x2={266} y2={126} stroke={INK} strokeWidth={3} />
+        <circle cx={266} cy={136} r={10} fill="#fef3c7" stroke={INK} strokeWidth={2} />
+        <Arrow x1={266} y1={126} x2={266} y2={100} color={RED} label="T" labelDx={8} labelDy={4} />
+        <Arrow x1={266} y1={136} x2={266} y2={148} color={RED} label="P" labelDx={8} labelDy={4} />
+      </g>
+    )
+  }
   switch (id) {
     case 1: {
       const cards: ReactNode[] = ['v', 'd', <>ΣF = F<Sub>hl</Sub></>, 'T']
@@ -611,27 +637,32 @@ function Figure({ id, practice }: { id: number; practice: boolean }) {
 
 const steps = ['1. Tóm tắt', '2. Công thức', '3. Thay số', '4. Kết quả kèm đơn vị', '5. Kết luận']
 
+const sourceFigure: Record<number, number> = { 6: 7, 7: 8, 8: 10, 9: 11, 10: 12, 12: 17, 13: 18, 14: 20 }
 export default function QuestionIllustration({ id, practice }: { id: number; practice: boolean }) {
-  const rows = tables[id] ?? []
+  const sourceId = sourceFigure[id] ?? id
+  const rows = id === 11 ? [
+    { symbol: 'a, v', meaning: 'gia tốc, vận tốc và dấu theo trục', unit: 'm/s², m/s', kind: 'Đã biết' as const },
+    { symbol: 'ΣF = Fₕₗ, T', meaning: 'hợp lực, lực căng dây', unit: 'N', kind: 'Cần tìm' as const },
+  ] : tables[sourceId] ?? []
   // Kiểm tra: chỉ hình hiện tượng tối thiểu — giữ dữ kiện/trục chiều dương trong hình,
   // gỡ bảng đại lượng, khung 5 bước, hướng dẫn và nhãn gợi phương pháp.
   if (!practice) {
     return (
       <figure className="illustration" aria-label={`Hình minh họa Câu ${id}`}>
-        <svg viewBox="0 0 360 162" role="img" aria-label={guides[id]}>
-          <Figure id={id} practice={false} />
+        <svg viewBox="0 0 360 162" role="img" aria-label={guides[sourceId]}>
+          <Figure id={id === 11 ? 11 : sourceId} practice={false} />
         </svg>
       </figure>
     )
   }
   return (
     <figure className="illustration" aria-label={`Hình minh họa Câu ${id}`}>
-      <svg viewBox="0 0 360 162" role="img" aria-label={guides[id]}>
-        <Figure id={id} practice />
+      <svg viewBox="0 0 360 162" role="img" aria-label={id === 11 ? 'Bốn hình nhỏ Câu 11' : guides[sourceId]}>
+        <Figure id={id === 11 ? 11 : sourceId} practice />
       </svg>
       <figcaption>
-        <span className="illus-guide">Nhìn hình: <SymbolText text={guides[id]} /></span>
-        {hintLabels[id] && <span className="illus-hint">Gợi ý: <SymbolText text={hintLabels[id]} /></span>}
+        <span className="illus-guide">Nhìn hình: <SymbolText text={id === 11 ? 'Bốn hình nhỏ 11.1–11.4: gia tốc, dấu a/v, quán tính, lực căng dây.' : guides[sourceId]} /></span>
+        {hintLabels[sourceId] && <span className="illus-hint">Gợi ý: <SymbolText text={hintLabels[sourceId]} /></span>}
         <span className="illus-legend">
           <i className="dot blue" /> xanh dương: chuyển động · <i className="dot red" /> đỏ: lực ·{' '}
           <i className="dot orange" /> cam: ma sát · <i className="dot green" /> xanh lá: kết luận

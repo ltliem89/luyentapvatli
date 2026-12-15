@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Exam, SampleStudent, initialExams, questions, sampleStudents, teacherId, totalGraded } from './data'
+import { Exam, SampleStudent, classRoster, demoStudentIds, initialExams, questions, sampleStudents, teacherId, teacherSamplePassword, totalGraded, conclusionItemId } from './data'
 import QuestionIllustration from './illustrations'
+import { isCorrectAnswer, matchChoiceOption } from './answerRecognition.js'
 
 type Role = 'student' | 'teacher'
 type Screen = 'home' | 'exams' | 'take' | 'result' | 'teacher'
@@ -51,6 +52,7 @@ interface ProgressState {
   syncStatus?: 'saved' | 'queued' | 'syncing' | 'synced' | 'server' | 'offline' | 'error'
   lastSyncedAt?: string
   teacherReceivedAt?: string
+  receiptId?: string
   serverReceivedAt?: string
   syncDetail?: string
   flaggedQuestionIds?: number[]
@@ -62,14 +64,35 @@ const emptyProgress = (): ProgressState => ({
   answers: {}, currentQuestionId: 1, scrollY: 0, showBook: false,
   focusEvents: [], integrityEvents: [], locked: false, manualLocked: false, alertActive: false, lastAlertAt: '', alertScreenshot: '', alertQuestionId: 0, enteredAt: '', unlockedAtLeaveCount: 0,
   result: null, startedAt: '', submittedAt: '', submitReason: '', warned5: false, warned1: false,
-  savedAt: '', updatedAt: 0, revision: 0, syncStatus: 'saved', lastSyncedAt: '', teacherReceivedAt: '', serverReceivedAt: '',
+  savedAt: '', updatedAt: 0, revision: 0, syncStatus: 'saved', lastSyncedAt: '', teacherReceivedAt: '', receiptId: '', serverReceivedAt: '',
   syncDetail: '', flaggedQuestionIds: [], scratchNotes: '', submissionId: '', submittedRevision: 0,
 })
+interface SyncItemStat {
+  itemId: string
+  questionId: number
+  part: string
+  chosen: string
+  correct: boolean
+  graded: boolean
+}
 interface SyncEntry {
   id: string
   key: string
   revision: number
   type: 'progress' | 'submit'
+  studentId: string
+  studentName: string
+  className: string
+  examCode: string
+  examName: string
+  mode: 'practice' | 'test'
+  source: 'WEB'
+  submissionId: string
+  submittedAt: string
+  score: number | null
+  total: number
+  itemStats: SyncItemStat[]
+  leaveCount: number
   payload: ProgressState
   createdAt: number
   attempts: number
@@ -187,12 +210,52 @@ function evaluateExpression(raw: string): number {
   if (pos !== text.length || !Number.isFinite(result)) throw new Error('invalid')
   return result
 }
+// Làm tròn kết quả máy tính: 10 chữ số có nghĩa, bỏ số 0 thừa ở cuối, dấu phẩy thập phân.
+// 0,1 + 0,2 hiện 0,3 (không hiện 0,30000000000000004); 1/3 hiện ≈ 0,3333333333.
+function formatCalcResult(value: number): string {
+  if (value === 0) return '= 0'
+  const rounded = Number(value.toPrecision(10))
+  const text = String(rounded).replace('.', ',')
+  const approx = Math.abs(rounded - value) > 1e-12 * Math.max(1, Math.abs(value))
+  return `${approx ? '≈' : '='} ${text}`
+}
 function readJson<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback }
   catch { return fallback }
 }
 const restoredSession = readJson<SessionState | null>('ltvl-session-v1', null)
-const validSession = restoredSession?.accountId && restoredSession.user ? restoredSession : null
+// Phiên giáo viên KHÔNG khôi phục chỉ từ localStorage (sửa tay là vào được khu giáo viên).
+// Chỉ khôi phục khi tab này còn bằng chứng đăng nhập giáo viên trong sessionStorage:
+// tài khoản mẫu/demo còn hạn, hoặc mã máy chủ sẽ được kiểm tra lại với máy chủ ở dưới.
+const TEACHER_PROOF_KEY = 'ltvl-teacher-proof-v1'
+const TEACHER_SAMPLE_HASH_KEY = 'ltvl-teacher-sample-hash-v1'
+interface TeacherProof { accountId: string; method: 'server' | 'sample'; expiresAt: number }
+function readTeacherProof(): TeacherProof | null {
+  try {
+    const proof = JSON.parse(sessionStorage.getItem(TEACHER_PROOF_KEY) ?? '') as TeacherProof
+    return proof.accountId?.toLowerCase() === teacherId
+      && (proof.method === 'server' || proof.method === 'sample')
+      && proof.expiresAt > Date.now() ? proof : null
+  } catch { return null }
+}
+const restoredTeacherProof = readTeacherProof()
+const restoredIsTeacher = restoredSession?.accountId?.toLowerCase() === teacherId
+const validSession = restoredSession?.accountId && restoredSession.user
+  && (!restoredIsTeacher || restoredTeacherProof) ? restoredSession : null
+const teacherSessionDropped = Boolean(restoredIsTeacher && restoredSession?.accountId && !restoredTeacherProof)
+const teacherRestorePendingInitial = Boolean(validSession && restoredIsTeacher
+  && restoredTeacherProof?.method === 'server')
+// Mật khẩu giáo viên mẫu/demo: mặc định trong data.ts, thầy đổi trên máy này thì lưu bản băm.
+async function sha256Hex(text: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error('no-subtle-crypto')
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+async function teacherSamplePasswordOk(password: string): Promise<boolean> {
+  const savedHash = localStorage.getItem(TEACHER_SAMPLE_HASH_KEY)
+  if (!savedHash) return password === teacherSamplePassword
+  try { return await sha256Hex(password) === savedHash } catch { return false }
+}
 
 const PROGRESS_KEYS = ['ltvl-progress-v1', 'ltvl-progress-v2']
 function mergeProgressStores(...stores: Record<string, ProgressState>[]) {
@@ -246,107 +309,22 @@ function deviceLabel() {
 }
 const textbookUrl = import.meta.env.VITE_TEXTBOOK_URL as string | undefined
 
-function normalize(s: string) {
-  return s.trim().toLowerCase().replace(/\s+/g, ' ')
-}
-const unitFromLabel = (label: string) => {
-  const inside = label.match(/\(([^)]*)\)\s*$/)?.[1] ?? ''
-  return inside.split(',')[0].trim()
-}
-function parseNumericCandidates(raw: string): number[] {
-  let value = raw.trim().toLowerCase()
-    .replace(/[−–—]/g, '-').replace(/²/g, '2').replace(/³/g, '3')
-    .replace(/\s+/g, '')
-  if (!value) return []
-  value = value.replace(/(vềphíađông|phíađông|vềphíatây|phíatây|đông|tây)$/u, '')
-  value = value.replace(/(m\/s2|m\/s|km\/h|n|m|s)$/u, '')
-  if (!value) return []
-  const fraction = value.match(/^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\/([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))$/)
-  if (fraction) {
-    const a = Number(fraction[1].replace(',', '.'))
-    const b = Number(fraction[2].replace(',', '.'))
-    return b === 0 ? [] : [a / b]
-  }
-  if (!/^[+-]?[\d.,]+$/.test(value)) return []
-  const sign = value.startsWith('-') ? -1 : 1
-  const body = value.replace(/^[+-]/, '')
-  if (!/\d/.test(body)) return []
-  const candidates = new Set<number>()
-  const add = (text: string) => {
-    const num = Number(text)
-    if (Number.isFinite(num)) candidates.add(sign * num)
-  }
-  const hasDot = body.includes('.')
-  const hasComma = body.includes(',')
-  if (hasDot && hasComma) {
-    const decimalSep = body.lastIndexOf('.') > body.lastIndexOf(',') ? '.' : ','
-    const thousandSep = decimalSep === '.' ? ',' : '.'
-    const parts = body.split(decimalSep)
-    if (parts.length !== 2) return []
-    const wholeGroups = parts[0].split(thousandSep)
-    if (wholeGroups.some((g, i) => !/^\d+$/.test(g) || (i > 0 && g.length !== 3))) return []
-    if (!/^\d*$/.test(parts[1])) return []
-    add(`${wholeGroups.join('')}.${parts[1] || '0'}`)
-  } else if (hasDot || hasComma) {
-    const sep = hasDot ? '.' : ','
-    const parts = body.split(sep)
-    if (parts.some((g) => g !== '' && !/^\d+$/.test(g))) return []
-    if (parts.length === 2) {
-      // 2,5 và 2.5 đều là số thập phân; 2.000/2,000 còn có thể là hai nghìn.
-      add(`${parts[0] || '0'}.${parts[1] || '0'}`)
-      if (parts[1].length === 3 && parts[0] && parts[0] !== '0') add(parts.join(''))
-    } else {
-      // Dấu ngăn hàng nghìn lặp lại, ví dụ 1.234.567 hoặc 1,234,567.
-      if (parts[0] && parts.slice(1).every((g) => g.length === 3)) add(parts.join(''))
-      else return []
-    }
-  } else {
-    add(body)
-  }
-  return [...candidates]
-}
-function numericAnswerState(raw: string): 'empty' | 'partial' | 'valid' | 'invalid' {
-  const value = raw.trim()
-  if (!value) return 'empty'
-  if (/^[+-]?$/.test(value) || /^[+-]?(?:\d+[.,]?|[.,])$/.test(value)) return 'partial'
-  return parseNumericCandidates(value).length ? 'valid' : 'invalid'
-}
-function formatNumericPreview(raw: string, unit: string) {
-  const candidates = parseNumericCandidates(raw)
-  if (!candidates.length) return ''
-  const value = candidates[0]
-  const text = Number.isInteger(value) ? String(value) : String(value).replace('.', ',')
-  return unit ? `${text} ${unit}` : text
-}
-function isCorrect(given: string, answer: string, accept?: string[]) {
-  const g = normalize(given)
-  if (!g) return false
-  const expected = [answer, ...(accept ?? [])]
-  if (expected.map(normalize).includes(g)) return true
-  const givenNums = parseNumericCandidates(given)
-  if (!givenNums.length) return false
-  return expected.some((item) => {
-    const expectedNums = parseNumericCandidates(item)
-    if (!expectedNums.length) return false
-    const decimalPlaces = item.match(/[.,](\d+)/)?.[1].length ?? 0
-    const tolerance = decimalPlaces
-      ? Math.max(0.5 * 10 ** -decimalPlaces, 1e-9)
-      : 1e-9
-    return givenNums.some((givenNum) => expectedNums.some((expectedNum) =>
-      Math.abs(givenNum - expectedNum) <= tolerance + Math.abs(expectedNum) * 1e-9))
-  })
-}
-
+const isCorrect = isCorrectAnswer
 export default function App() {
   const [role, setRole] = useState<Role>(validSession?.role ?? 'student')
-  const [screen, setScreen] = useState<Screen>(validSession?.screen ?? 'home')
+  const [screen, setScreen] = useState<Screen>(teacherRestorePendingInitial ? 'home' : validSession?.screen ?? 'home')
   const [user, setUser] = useState(validSession?.user ?? '')
   const [accountId, setAccountId] = useState(validSession?.accountId ?? '')
   const [loginId, setLoginId] = useState(validSession?.loginId ?? '')
   const [sessionId, setSessionId] = useState(() => sessionStorage.getItem(SESSION_TOKEN_KEY) ?? validSession?.sessionId ?? '')
   const [sessionExpiresAt, setSessionExpiresAt] = useState(validSession?.expiresAt ?? 0)
   const [activeSessions, setActiveSessions] = useState<Record<string, ActiveSession>>(() => readActiveSessions())
-  const [sessionMsg, setSessionMsg] = useState('')
+  const [sessionMsg, setSessionMsg] = useState(teacherSessionDropped
+    ? 'Phiên giáo viên trước không được khôi phục từ dữ liệu lưu trên máy. Thầy đăng nhập lại nhé.'
+    : teacherRestorePendingInitial ? 'Đang kiểm tra lại phiên giáo viên với máy chủ…' : '')
+  const [authMethod, setAuthMethod] = useState<'server' | 'sample' | ''>(
+    restoredTeacherProof?.method ?? (sessionStorage.getItem('ltvl-api-token') ? 'server' : ''))
+  const [teacherRestorePending, setTeacherRestorePending] = useState(teacherRestorePendingInitial)
   const [loginPass, setLoginPass] = useState('')
   const [showPass, setShowPass] = useState(false)
   const [exams, setExams] = useState<Exam[]>(() => {
@@ -404,15 +382,49 @@ export default function App() {
     const id = type === 'submit' && nextProgress.submissionId
       ? `submit:${nextProgress.submissionId}`
       : `progress:${key}:${revision}`
+    const [keyStudentId = accountId, keyExamCode = currentCode] = key.split('::')
+    const exam = exams.find((item) => item.code === keyExamCode) ?? current
+    const itemStats: SyncItemStat[] = questions.flatMap((question) => question.items.map((item) => {
+      const raw = nextProgress.answers[item.id] ?? ''
+      const chosen = item.kind === 'text'
+        ? raw
+        : matchChoiceOption(raw, item.options, item.answer, item.accept) || raw
+      return {
+        itemId: item.id,
+        questionId: question.id,
+        part: question.part,
+        chosen,
+        correct: item.kind !== 'text' && isCorrect(raw, item.answer, item.accept),
+        graded: item.kind !== 'text',
+      }
+    }))
     const entry: SyncEntry = {
       id, key, revision, type,
+      studentId: keyStudentId,
+      studentName: user,
+      className: exam?.className ?? '10A',
+      examCode: keyExamCode,
+      examName: exam?.name ?? keyExamCode,
+      mode: exam?.mode ?? 'practice',
+      source: 'WEB',
+      submissionId: nextProgress.submissionId ?? '',
+      submittedAt: nextProgress.submittedAt ?? '',
+      score: nextProgress.result?.score ?? null,
+      total: nextProgress.result?.total ?? totalGraded,
+      itemStats,
+      leaveCount: countLeaves(nextProgress.integrityEvents),
       payload: { ...nextProgress, alertScreenshot: '', scratchNotes: '' },
       createdAt: Date.now(), attempts: 0, nextRetryAt: 0,
     }
     setSyncOutbox((old) => {
       // Cùng một lần nộp/chỉnh sửa chỉ giữ một mục trong hàng đợi.
       const without = old.filter((item) => item.id !== id && !(item.key === key && item.type === 'progress' && item.revision < revision))
-      return [...without, entry].slice(-200)
+      const next = [...without, entry]
+      // Không bao giờ đẩy mất bài nộp khỏi hàng đợi: chỉ cắt tiến độ cũ khi quá dài.
+      if (next.length <= 200) return next
+      const submits = next.filter((item) => item.type === 'submit')
+      const progresses = next.filter((item) => item.type === 'progress').slice(-Math.max(0, 200 - submits.length))
+      return [...progresses, ...submits]
     })
     setSyncMessage(navigator.onLine
       ? 'Đã lưu trên máy này, đang chờ gửi cho thầy…'
@@ -427,7 +439,7 @@ export default function App() {
     })
   }
   const setAnswers = (next: Record<string, string>) => {
-    if (!progressKey) return
+    if (!progressKey || progress.result || progress.manualLocked) return
     const d = new Date()
     const nextProgress: ProgressState = {
       ...progress, answers: next,
@@ -480,11 +492,26 @@ export default function App() {
         },
       }
     })
+    // Gửi đèn đỏ lên máy chủ ngay, không chờ lần chọn đáp án/nộp kế tiếp.
+    const base: ProgressState = { ...emptyProgress(), ...(progressStore[progressKey] ?? progress) }
+    enqueueSync(progressKey, {
+      ...base,
+      integrityEvents: [...base.integrityEvents, event],
+      alertActive: leaveTypes.includes(type) ? true : base.alertActive,
+      lastAlertAt: leaveTypes.includes(type) ? event.at : base.lastAlertAt,
+      alertQuestionId: leaveTypes.includes(type) ? (base.currentQuestionId || 1) : base.alertQuestionId,
+      revision: (base.revision ?? 0) + 1,
+      updatedAt: Date.now(),
+    }, 'progress')
   }
 
   const clearLocalSession = (message: string) => {
     localStorage.removeItem('ltvl-session-v1')
     sessionStorage.removeItem(SESSION_TOKEN_KEY)
+    sessionStorage.removeItem(TEACHER_PROOF_KEY)
+    sessionStorage.removeItem('ltvl-api-token')
+    setAuthMethod('')
+    setTeacherRestorePending(false)
     restoredProgressKey.current = ''
     setSessionId('')
     setSessionExpiresAt(0)
@@ -498,6 +525,38 @@ export default function App() {
     setLoginError('')
     setSessionMsg(message)
   }
+  // Khôi phục phiên giáo viên máy chủ: máy chủ xác nhận mã còn đúng quyền giáo viên mới vào.
+  useEffect(() => {
+    if (!teacherRestorePendingInitial) return
+    let cancelled = false
+    void (async () => {
+      const token = sessionStorage.getItem('ltvl-api-token') ?? ''
+      if (!token) {
+        if (!cancelled) clearLocalSession('Phiên giáo viên không còn mã máy chủ. Thầy đăng nhập lại nhé.')
+        return
+      }
+      try {
+        const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api').replace(/\/$/, '')
+        const response = await fetchWithTimeout(`${apiBase}/auth`, {
+          method: 'GET', headers: { Authorization: `Bearer ${token}` },
+        }, 8000)
+        const data = await response.json().catch(() => null) as { id?: string; role?: string } | null
+        if (cancelled) return
+        if (response.ok && data?.role === 'teacher' && String(data.id).toLowerCase() === teacherId) {
+          setTeacherRestorePending(false)
+          setSessionMsg('')
+          setScreen(validSession?.screen ?? 'teacher')
+        } else {
+          clearLocalSession('Phiên giáo viên không còn hiệu lực với máy chủ. Thầy đăng nhập lại nhé.')
+        }
+      } catch {
+        if (!cancelled) clearLocalSession('Chưa kiểm tra được phiên giáo viên với máy chủ nên chưa khôi phục phiên. Thầy đăng nhập lại nhé.')
+      }
+    })()
+    return () => { cancelled = true }
+    // Chỉ chạy một lần lúc mở trang để kiểm tra phiên đã khôi phục.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // Mỗi học sinh chỉ một phiên hoạt động trên trình duyệt/máy dùng chung dữ liệu này.
   // Tải lại trang giữ nguyên phiên và tiến độ; đăng xuất/ngắt/hết hạn chỉ hủy phiên, không xóa tiến độ.
   useEffect(() => {
@@ -651,6 +710,11 @@ export default function App() {
   const [nowMs, setNowMs] = useState(Date.now())
   const [statsScope, setStatsScope] = useState<'submitted' | 'doing'>('submitted')
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false)
+  const [pickedChip, setPickedChip] = useState<{ itemId: string; option: string } | null>(null)
+  const [studentSort, setStudentSort] = useState<'roster' | 'score-desc' | 'score-asc' | 'submitted' | 'progress' | 'leaves'>('roster')
+  const [itemSort, setItemSort] = useState<'order' | 'correct-desc' | 'correct-asc' | 'wrong-desc' | 'distractor-desc'>('order')
+  const [boardSyncMsg, setBoardSyncMsg] = useState('')
+  const [showStudentPassword, setShowStudentPassword] = useState(false)
 
   useEffect(() => { localStorage.setItem('ltvl-exams', JSON.stringify(exams)) }, [exams])
   useEffect(() => { localStorage.setItem('ltvl-teacher-security', JSON.stringify(teacherSecurity)) }, [teacherSecurity])
@@ -727,12 +791,18 @@ export default function App() {
       return
     }
     let cancelled = false
+    // Có mục đến hạn thì gửi ngay; chưa đến hạn thì đặt hẹn giờ thức dậy đúng
+    // nextRetryAt gần nhất để tự gửi lại, không chờ học sinh bấm hay có mạng lại.
+    const now0 = Date.now()
+    const wakeDelay = syncOutbox.some((entry) => entry.nextRetryAt <= now0)
+      ? 350
+      : Math.max(0, Math.min(...syncOutbox.map((entry) => entry.nextRetryAt)) - now0)
     const timer = window.setTimeout(async () => {
       const now = Date.now()
       const due = syncOutbox.filter((entry) => entry.nextRetryAt <= now)
       if (!due.length) return
       const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api').replace(/\/$/, '')
-      const done = new Map<string, { entry: SyncEntry; sheetsConnected: boolean }>()
+      const done = new Map<string, { entry: SyncEntry; sheetsConnected: boolean; receiptId: string; teacherReceivedAt: string }>()
       const failed = new Map<string, SyncEntry>()
       setSendingSyncIds(due.map((entry) => entry.id))
       setSyncMessage('Đang gửi bài cho thầy…')
@@ -744,7 +814,7 @@ export default function App() {
             headers: { 'Content-Type': 'application/json', 'Idempotency-Key': entry.id, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             body: JSON.stringify(entry),
           }, 10000)
-          const data = await response.json().catch(() => ({})) as { error?: string; sheetsConnected?: boolean }
+          const data = await response.json().catch(() => ({})) as { error?: string; sheetsConnected?: boolean; receiptId?: string; teacherReceivedAt?: string }
           if (!response.ok) {
             const reason = response.status === 503
               ? 'Máy chủ của thầy chưa nối nơi nhận bài (chưa nối Sheets), nên thầy chưa nhận được. Bài vẫn lưu trên máy này.'
@@ -763,7 +833,7 @@ export default function App() {
             })
             continue
           }
-          done.set(entry.id, { entry, sheetsConnected: data.sheetsConnected === true })
+          done.set(entry.id, { entry, sheetsConnected: data.sheetsConnected === true && Boolean(data.receiptId), receiptId: String(data.receiptId || ''), teacherReceivedAt: String(data.teacherReceivedAt || '') })
         } catch (error) {
           const attempts = entry.attempts + 1
           failed.set(entry.id, {
@@ -778,18 +848,28 @@ export default function App() {
       if (cancelled) return
       setSendingSyncIds([])
       setSyncOutbox((old) => old
-        .filter((entry) => !done.has(entry.id))
-        .map((entry) => failed.get(entry.id) ?? entry))
+        .filter((entry) => {
+          const result = done.get(entry.id)
+          return !result || (entry.type === 'submit' && !result.sheetsConnected)
+        })
+        .map((entry) => {
+          const result = done.get(entry.id)
+          if (result && entry.type === 'submit' && !result.sheetsConnected) {
+            return { ...entry, attempts: entry.attempts + 1, nextRetryAt: Date.now() + 5 * 60000,
+              lastError: 'Máy chủ đã lưu nhưng chưa nối Google Sheets, hệ thống sẽ tự gửi tiếp.' }
+          }
+          return failed.get(entry.id) ?? entry
+        }))
       if (done.size) {
         const at = new Date().toISOString()
         setProgressStore((store) => {
           const next = { ...store }
-          for (const { entry, sheetsConnected } of done.values()) {
+          for (const { entry, sheetsConnected, receiptId, teacherReceivedAt } of done.values()) {
             const currentProgress = next[entry.key]
             if (!currentProgress) continue
             const stillQueued = syncOutbox.some((item) => item.key === entry.key && !done.has(item.id) && item.revision > entry.revision)
             if (entry.type === 'submit' && sheetsConnected) {
-              next[entry.key] = { ...currentProgress, syncStatus: 'synced', lastSyncedAt: at, teacherReceivedAt: at, syncDetail: '' }
+              next[entry.key] = { ...currentProgress, syncStatus: 'synced', lastSyncedAt: at, teacherReceivedAt: teacherReceivedAt || at, receiptId, syncDetail: '' }
             } else if (entry.type === 'submit') {
               // Máy chủ đã lưu nhưng chưa vào Sheets của thầy: chưa gọi là thầy đã nhận.
               next[entry.key] = { ...currentProgress, syncStatus: 'server', serverReceivedAt: at,
@@ -821,7 +901,7 @@ export default function App() {
           return next
         })
       }
-    }, 350)
+    }, Math.min(wakeDelay, 2147483647))
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [syncOutbox, isOnline])
   useEffect(() => { localStorage.setItem('ltvl-action-log-v1', JSON.stringify(actionLog)) }, [actionLog])
@@ -830,10 +910,10 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
   useEffect(() => {
-    if (!accountId || !user) return
+    if (!accountId || !user || teacherRestorePending) return
     const session: SessionState = { role, accountId, user, loginId, screen, currentCode, sessionId, expiresAt: sessionExpiresAt }
     localStorage.setItem('ltvl-session-v1', JSON.stringify(session))
-  }, [role, accountId, user, loginId, screen, currentCode, sessionId, sessionExpiresAt])
+  }, [role, accountId, user, loginId, screen, currentCode, sessionId, sessionExpiresAt, teacherRestorePending])
 
   useEffect(() => {
     if (user && (screen === 'take' || screen === 'result') && !current) setScreen('exams')
@@ -948,7 +1028,7 @@ export default function App() {
       if (document.hidden) startAway('leave', 'Trang làm bài bị ẩn: chuyển tab, thu nhỏ hoặc chuyển ứng dụng')
       else endAway('return')
     }
-    const onBlur = () => startAway('blur', 'Cửa sổ làm bài mất tập trung')
+    const onBlur = () => window.setTimeout(() => { if (document.activeElement?.tagName !== 'IFRAME') startAway('blur', 'Cửa sổ làm bài mất tập trung') }, 0)
     const onFocus = () => endAway('focus')
     const onFullscreen = () => {
       const fs = Boolean(document.fullscreenElement)
@@ -1020,7 +1100,7 @@ export default function App() {
       setLoginError(role === 'teacher' ? 'Thầy nhập ID và mật khẩu giáo viên nhé.' : 'Em nhập ID và mật khẩu thầy đã cấp nhé.')
       return
     }
-    if (role === 'teacher' && loginId.trim().toLowerCase() !== teacherId) {
+    if (role === 'teacher' && loginId.replace(/\s+/g, '').toLowerCase() !== teacherId) {
       setLoginError('ID giáo viên chưa đúng. Thầy kiểm tra lại ID đăng nhập nhé.')
       return
     }
@@ -1028,56 +1108,103 @@ export default function App() {
       setLoginError('Mã 6 số chưa đúng. Thầy nhập lại mã bảo mật của giáo viên nhé.')
       return
     }
-    const nextAccountId = role === 'teacher' ? teacherId : loginId.trim().toLowerCase()
-    let studentName = ''
-    if (role === 'student') {
-      const sample = students.find((st) => st.id.toLowerCase() === nextAccountId)
-      const sampleOk = Boolean(sample && sample.password === loginPass)
+    const nextAccountId = role === 'teacher' ? teacherId : loginId.replace(/\s+/g, '').toLowerCase()
+    // Giáo viên và học sinh cùng một cách kiểm tra mật khẩu thật:
+    // máy chủ kiểm tra trước; máy chủ chưa nối thì chỉ tài khoản mẫu/demo đúng mật khẩu
+    // mới vào được. Mật khẩu bất kỳ không bao giờ vào được, kể cả khu giáo viên.
+    let displayName = role === 'teacher' ? teacherId : ''
+    let method: 'server' | 'sample' | '' = ''
+    {
+      const sampleStudent = role === 'student'
+        ? students.find((st) => st.id.toLowerCase() === nextAccountId) : undefined
+      const sampleOk = role === 'teacher'
+        ? await teacherSamplePasswordOk(loginPass)
+        : Boolean(sampleStudent && sampleStudent.password === loginPass)
       let backendOk = false
       let serverProblem = ''
       setLoginBusy(true)
       try {
         if (!navigator.onLine) {
-          serverProblem = 'Máy đang mất mạng nên chưa kiểm tra đăng nhập với máy chủ của thầy được. Em kiểm tra mạng rồi thử lại nhé.'
+          serverProblem = role === 'teacher'
+            ? 'Máy đang mất mạng nên chưa kiểm tra đăng nhập giáo viên với máy chủ được.'
+            : 'Máy đang mất mạng nên chưa kiểm tra đăng nhập với máy chủ của thầy được. Em kiểm tra mạng rồi thử lại nhé.'
         } else {
           const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api').replace(/\/$/, '')
           const response = await fetchWithTimeout(`${apiBase}/auth`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: loginId.trim(), password: loginPass }) }, 8000)
-          const data = await response.json().catch(() => null) as { token?: string; name?: string; error?: string } | null
+            body: JSON.stringify({ id: nextAccountId, password: loginPass }) }, 8000)
+          const data = await response.json().catch(() => null) as { token?: string; name?: string; id?: string; role?: string; error?: string } | null
           if (response.ok && data && (data.token || data.name)) {
+            if (data.role && data.role !== role) {
+              setLoginError(role === 'teacher'
+                ? 'Tài khoản này không có quyền giáo viên trên máy chủ. Thầy kiểm tra lại ID đăng nhập nhé.'
+                : 'Tài khoản này là tài khoản giáo viên. Em chọn mục Giáo viên ở trên để đăng nhập nhé.')
+              setLoginBusy(false); return
+            }
+            if (role === 'teacher' && data.role !== 'teacher') {
+              setLoginError('Máy chủ chưa cấp quyền giáo viên cho tài khoản này nên chưa vào khu giáo viên được. Thầy kiểm tra cấu hình máy chủ nhé.')
+              setLoginBusy(false); return
+            }
             if (data.token) sessionStorage.setItem('ltvl-api-token', data.token)
-            studentName = data.name || sample?.name || loginId.trim(); backendOk = true
+            displayName = data.name || sampleStudent?.name || (role === 'teacher' ? teacherId : nextAccountId)
+            backendOk = true; method = 'server'
           } else if (response.status === 401) {
-            setLoginError('ID hoặc mật khẩu chưa đúng. Em kiểm tra lại hoặc báo thầy cấp lại nhé.')
+            setLoginError(role === 'teacher'
+              ? 'ID hoặc mật khẩu giáo viên chưa đúng. Thầy kiểm tra lại nhé.'
+              : 'ID hoặc mật khẩu chưa đúng. Em kiểm tra lại hoặc báo thầy cấp lại nhé.')
             setLoginBusy(false); return
           } else if (response.status === 403) {
-            setLoginError('Tài khoản này chưa được phép đăng nhập. Em báo thầy kiểm tra lại nhé.')
+            setLoginError(role === 'teacher'
+              ? 'Tài khoản giáo viên chưa được phép đăng nhập. Thầy kiểm tra cấu hình máy chủ nhé.'
+              : 'Tài khoản này chưa được phép đăng nhập. Em báo thầy kiểm tra lại nhé.')
             setLoginBusy(false); return
           } else if (response.status === 503 || response.status === 404) {
-            serverProblem = 'Máy chủ đăng nhập của thầy chưa sẵn sàng/chưa được nối, đây không phải lỗi sai mật khẩu. Em báo thầy hoặc thử lại sau nhé.'
+            serverProblem = role === 'teacher'
+              ? 'Máy chủ đăng nhập giáo viên chưa được nối (chưa đặt mật khẩu giáo viên phía máy chủ), đây không phải lỗi sai mật khẩu.'
+              : 'Máy chủ đăng nhập của thầy chưa sẵn sàng/chưa được nối, đây không phải lỗi sai mật khẩu. Em báo thầy hoặc thử lại sau nhé.'
           } else if (response.ok) {
-            serverProblem = 'Máy chủ đăng nhập trả về dữ liệu chưa đúng nên chưa vào được. Em báo thầy kiểm tra máy chủ nhé.'
+            serverProblem = role === 'teacher'
+              ? 'Máy chủ đăng nhập trả về dữ liệu chưa đúng nên chưa vào được.'
+              : 'Máy chủ đăng nhập trả về dữ liệu chưa đúng nên chưa vào được. Em báo thầy kiểm tra máy chủ nhé.'
           } else {
-            serverProblem = `Máy chủ đăng nhập của thầy đang lỗi (${response.status}), đây không phải lỗi sai mật khẩu. Em thử lại sau hoặc báo thầy nhé.`
+            serverProblem = role === 'teacher'
+              ? `Máy chủ đăng nhập đang lỗi (${response.status}), đây không phải lỗi sai mật khẩu.`
+              : `Máy chủ đăng nhập của thầy đang lỗi (${response.status}), đây không phải lỗi sai mật khẩu. Em thử lại sau hoặc báo thầy nhé.`
           }
         }
       } catch (error) {
         serverProblem = error instanceof FetchTimeoutError
-          ? 'Máy chủ đăng nhập trả lời quá lâu (quá 8 giây) nên chưa kiểm tra được ID/mật khẩu. Em kiểm tra mạng rồi bấm đăng nhập lại nhé.'
-          : 'Không nối được mạng tới máy chủ đăng nhập của thầy nên chưa kiểm tra được ID/mật khẩu. Em kiểm tra mạng rồi thử lại nhé.'
+          ? (role === 'teacher'
+            ? 'Máy chủ đăng nhập trả lời quá lâu (quá 8 giây) nên chưa kiểm tra được mật khẩu giáo viên.'
+            : 'Máy chủ đăng nhập trả lời quá lâu (quá 8 giây) nên chưa kiểm tra được ID/mật khẩu. Em kiểm tra mạng rồi bấm đăng nhập lại nhé.')
+          : (role === 'teacher'
+            ? 'Không nối được mạng tới máy chủ đăng nhập nên chưa kiểm tra được mật khẩu giáo viên.'
+            : 'Không nối được mạng tới máy chủ đăng nhập của thầy nên chưa kiểm tra được ID/mật khẩu. Em kiểm tra mạng rồi thử lại nhé.')
       } finally {
         setLoginBusy(false)
       }
       if (!backendOk) {
-        if (sampleOk && sample) {
-          // Chỉ tài khoản mẫu/demo mới vào được khi máy chủ chưa nối, và phải nói rõ.
-          studentName = sample.name
-          setLoginNotice(`${serverProblem} Em đang vào bằng tài khoản mẫu/demo trên máy này.`)
+        if (sampleOk) {
+          // Chỉ tài khoản mẫu/demo đúng mật khẩu mới vào được khi máy chủ chưa nối, và phải nói rõ.
+          method = 'sample'
+          displayName = role === 'teacher' ? teacherId : sampleStudent!.name
+          setLoginNotice(role === 'teacher'
+            ? `${serverProblem} Thầy đang vào bằng tài khoản giáo viên mẫu/demo trên máy này, chưa phải bảo mật máy chủ.`
+            : `${serverProblem} Em đang vào bằng tài khoản mẫu/demo trên máy này.`)
         } else {
-          setLoginError(serverProblem || 'ID hoặc mật khẩu chưa đúng. Em kiểm tra lại hoặc báo thầy cấp lại nhé.')
+          setLoginError(serverProblem
+            ? `${serverProblem} ${role === 'teacher' ? 'Mật khẩu vừa nhập cũng không đúng mật khẩu giáo viên mẫu/demo nên chưa vào được.' : ''}`.trim()
+            : role === 'teacher' ? 'Mật khẩu giáo viên chưa đúng. Thầy kiểm tra lại nhé.'
+              : 'ID hoặc mật khẩu chưa đúng. Em kiểm tra lại hoặc báo thầy cấp lại nhé.')
           return
         }
       }
+    }
+    setAuthMethod(method)
+    if (role === 'teacher') {
+      const expiresAt = Date.now() + SESSION_TTL_MS
+      const proof: TeacherProof = { accountId: teacherId, method: method === 'server' ? 'server' : 'sample', expiresAt }
+      sessionStorage.setItem(TEACHER_PROOF_KEY, JSON.stringify(proof))
+      setSessionExpiresAt(expiresAt)
     }
     if (role === 'student') {
       const now = Date.now()
@@ -1100,7 +1227,7 @@ export default function App() {
         ? existing.expiresAt : now + SESSION_TTL_MS
       registry[nextAccountId] = {
         sessionId: nextSessionId, accountId: nextAccountId,
-        user: studentName,
+        user: displayName,
         startedAt: existing?.sessionId === tabToken ? existing.startedAt : now,
         lastSeenAt: now, expiresAt, examCode: '', screen: 'exams',
         status: 'active', deviceLabel: deviceLabel(),
@@ -1115,9 +1242,7 @@ export default function App() {
         undefined, nextAccountId, nextAccountId)
     }
     setAccountId(nextAccountId)
-    setUser(role === 'teacher'
-      ? teacherId
-      : studentName)
+    setUser(displayName)
     setLoginPass('')
     setLoginCode('')
     if (role === 'teacher') {
@@ -1128,14 +1253,16 @@ export default function App() {
         .filter(([key]) => key.startsWith(prefix))
         .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))[0]
       const latestCode = latest?.[0].slice(prefix.length) ?? ''
+      // Không bắt buộc đổi mật khẩu lần đầu: sau đăng nhập học sinh tự chọn
+      // “Vào làm bài” hoặc “Đổi mật khẩu”. Chưa đổi mật khẩu vẫn vào bài bình thường.
       if (latest && exams.some((exam) => exam.code === latestCode)) {
         restoredProgressKey.current = ''
         setCurrentCode(latestCode)
-        setScreen(latest[1].result ? 'result' : 'take')
       } else {
         setCurrentCode('')
-        setScreen('exams')
       }
+      setShowStudentPassword(false)
+      setScreen('exams')
     }
   }
   const logout = () => {
@@ -1245,6 +1372,11 @@ export default function App() {
     .map((i) => ({ questionId: q.id, item: i })))
   const submit = () => {
     if (progress.result) { setScreen('result'); return }
+    if (!(answers[conclusionItemId] ?? '').trim()) {
+      document.getElementById('cau-14')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      alert('Em chọn câu kết luận ở Câu 14 trước khi nộp nhé. Câu kết luận bắt buộc chọn.')
+      return
+    }
     setShowSubmitConfirm(true)
   }
   const jumpToQuestion = (questionId: number) => {
@@ -1276,7 +1408,7 @@ export default function App() {
     ? Math.round((enteredMs - sessionStartedMs) / 1000) : 0
   const submitEntry = syncOutbox.find((entry) => entry.key === progressKey && entry.type === 'submit')
   const syncStateText = progress.teacherReceivedAt
-    ? `Thầy đã nhận bài lúc ${fmtTime(progress.teacherReceivedAt)}.`
+    ? `Thầy đã nhận bài lúc ${fmtTime(progress.teacherReceivedAt)}.${progress.receiptId ? ` Mã biên nhận: ${progress.receiptId}.` : ''}`
     : submitEntry && sendingSyncIds.includes(submitEntry.id)
       ? 'Đang gửi bài cho thầy…'
       : progress.serverReceivedAt
@@ -1315,9 +1447,51 @@ export default function App() {
     // Chỉ chạy theo đồng hồ đếm ngược của lượt bài hiện tại.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nowMs, screen, current?.code, progress.startedAt, progress.result, remainingSec])
-  const refreshTeacherBoard = () => {
+  const refreshTeacherBoard = async () => {
     const incomingProgress = loadProgressStore()
     setProgressStore((old) => mergeProgressStores(old, incomingProgress))
+    // Lấy thêm bài từ máy chủ/Sheets khi đã cấu hình. Chưa cấu hình thì báo rõ,
+    // bảng chỉ có dữ liệu trên máy này và mã kết quả thầy đã nhận tay.
+    try {
+      const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api').replace(/\/$/, '')
+      const token = sessionStorage.getItem('ltvl-api-token') ?? ''
+      const response = await fetchWithTimeout(`${apiBase}/teacher-progress`, {
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      }, 10000)
+      const data = await response.json().catch(() => ({})) as {
+        ok?: boolean; error?: string;
+        progress?: Array<{ key: string; payload: ProgressState }>;
+        submissions?: Array<{ studentId: string; examCode: string; submittedAt: string; score: number; total: number; answers: Record<string,string> }>;
+      }
+      if (response.ok && data.ok) {
+        const serverStore: Record<string, ProgressState> = {}
+        for (const row of data.progress ?? []) {
+          if (row.key && row.payload) serverStore[row.key] = { ...emptyProgress(), ...row.payload }
+        }
+        for (const sub of data.submissions ?? []) {
+          const key = `${String(sub.studentId).toLowerCase()}::${sub.examCode}`
+          const old = serverStore[key] ?? emptyProgress()
+          serverStore[key] = {
+            ...old,
+            answers: { ...old.answers, ...(sub.answers ?? {}) },
+            result: { score: Number(sub.score), total: Number(sub.total) || totalGraded },
+            submittedAt: sub.submittedAt || old.submittedAt,
+            teacherReceivedAt: sub.submittedAt || old.teacherReceivedAt,
+            syncStatus: 'synced',
+            revision: Math.max(old.revision ?? 0, 1000000),
+            updatedAt: Date.now(),
+          }
+        }
+        setProgressStore((old) => mergeProgressStores(old, serverStore))
+        setBoardSyncMsg(`Đã lấy dữ liệu từ máy chủ/Sheets lúc ${fmtTime(new Date().toISOString())}.`)
+      } else {
+        setBoardSyncMsg(response.status === 503
+          ? 'Máy chủ nhận bài/Sheets chưa cấu hình xong: bảng dưới chỉ có dữ liệu trên máy này. Bài học sinh nộp từ máy khác chưa tự về đây.'
+          : 'Chưa lấy được dữ liệu từ máy chủ/Sheets. Bảng dưới đang hiện dữ liệu trên máy này.')
+      }
+    } catch {
+      setBoardSyncMsg('Chưa nối được máy chủ nhận bài/Sheets. Bảng dưới đang hiện dữ liệu trên máy này.')
+    }
     setActionLog(readJson<ActionLogEntry[]>('ltvl-action-log-v1', []))
     setActiveSessions(readActiveSessions())
     try {
@@ -1456,13 +1630,32 @@ export default function App() {
         updatedAt: Date.now() } }
     })
   }
-  const changeTeacherPassword = () => {
-    if (!teacherOldPass.trim() || teacherNewPass.trim().length < 8) {
-      setSecurityMsg('Thầy nhập mật khẩu cũ và mật khẩu mới từ 8 ký tự trở lên nhé.')
+  const changeTeacherPassword = async () => {
+    if (!teacherOldPass || teacherNewPass.length < 8) {
+      setSecurityMsg('Thầy nhập mật khẩu hiện tại và mật khẩu mới từ 8 ký tự trở lên nhé. Chưa có gì thay đổi.')
+      return
+    }
+    if (authMethod === 'server') {
+      // Chưa có đường đổi mật khẩu máy chủ trong web: nói rõ, không báo thành công giả.
+      setSecurityMsg('Chưa hỗ trợ đổi mật khẩu giáo viên máy chủ ngay trong web này. Mật khẩu hiện tại vẫn giữ nguyên, chưa có gì thay đổi. Thầy đổi mật khẩu bằng cách đặt lại bản băm mật khẩu giáo viên phía máy chủ (TEACHER_PASSWORD_HASH trên Vercel).')
+      return
+    }
+    if (authMethod !== 'sample') {
+      setSecurityMsg('Chưa xác định được thầy đang đăng nhập bằng cách nào nên chưa đổi mật khẩu được. Thầy đăng nhập lại rồi thử nhé.')
+      return
+    }
+    if (!(await teacherSamplePasswordOk(teacherOldPass))) {
+      setSecurityMsg('Mật khẩu giáo viên hiện tại chưa đúng nên chưa đổi được. Mật khẩu vẫn giữ nguyên.')
+      return
+    }
+    try {
+      localStorage.setItem(TEACHER_SAMPLE_HASH_KEY, await sha256Hex(teacherNewPass))
+    } catch {
+      setSecurityMsg('Trình duyệt này chưa hỗ trợ lưu mật khẩu mới an toàn nên chưa đổi được. Mật khẩu vẫn giữ nguyên.')
       return
     }
     setTeacherOldPass(''); setTeacherNewPass('')
-    setSecurityMsg('Đã đổi mật khẩu giáo viên. Lần sau thầy đăng nhập bằng mật khẩu mới.')
+    setSecurityMsg('Đã đổi mật khẩu giáo viên mẫu/demo trên máy này. Lần sau thầy đăng nhập trên máy này bằng mật khẩu mới. Đây chưa phải mật khẩu máy chủ: máy khác vẫn dùng mật khẩu mẫu ban đầu cho tới khi nối xác thực máy chủ.')
   }
   const toggleTwoFactor = (on: boolean) => {
     if (on && !/^\d{6}$/.test(teacherCodeInput.trim())) {
@@ -1475,12 +1668,26 @@ export default function App() {
       : 'Đã tắt mã 6 số của giáo viên.')
   }
   const changeStudentPassword = () => {
-    if (!studentOldPass.trim() || studentNewPass.trim().length < 6) {
-      setStudentPassMsg('Em nhập mật khẩu cũ và mật khẩu mới từ 6 ký tự trở lên nhé.')
+    if (!studentOldPass || studentNewPass.length < 6) {
+      setStudentPassMsg('Em nhập mật khẩu cũ và mật khẩu mới từ 6 ký tự trở lên nhé. Chưa có gì thay đổi.')
       return
     }
+    if (authMethod === 'server') {
+      setStudentPassMsg('Chưa hỗ trợ đổi mật khẩu tài khoản máy chủ ngay trong web này. Mật khẩu của em vẫn giữ nguyên, em báo thầy cấp lại nếu cần nhé.')
+      return
+    }
+    const sample = students.find((st) => st.id.toLowerCase() === accountId.toLowerCase())
+    if (!sample) {
+      setStudentPassMsg('Tài khoản của em không phải tài khoản mẫu/demo trên máy này nên web chưa đổi mật khẩu được. Mật khẩu vẫn giữ nguyên, em báo thầy nhé.')
+      return
+    }
+    if (sample.password !== studentOldPass) {
+      setStudentPassMsg('Mật khẩu cũ chưa đúng nên chưa đổi được. Mật khẩu của em vẫn giữ nguyên.')
+      return
+    }
+    setStudents((list) => list.map((st) => (st.id === sample.id ? { ...st, password: studentNewPass } : st)))
     setStudentOldPass(''); setStudentNewPass('')
-    setStudentPassMsg('Đã đổi mật khẩu. Lần sau em đăng nhập bằng mật khẩu mới nhé.')
+    setStudentPassMsg('Đã đổi mật khẩu tài khoản mẫu/demo trên máy này. Lần sau em đăng nhập trên máy này bằng mật khẩu mới nhé.')
   }
   const openReset = (student: SampleStudent) => {
     setResetTarget(student); setResetChoice('old'); setResetNewPass(student.password)
@@ -1540,15 +1747,15 @@ export default function App() {
           )}
           {sessionMsg && <p className="session-alert" role="alert">{sessionMsg}</p>}
           {loginError && <p className="login-error" role="alert">{loginError}</p>}
-          {loginBusy && <p className="login-busy" role="status" aria-live="polite">Đang kiểm tra đăng nhập với máy chủ của thầy, em chờ ít giây nhé…</p>}
+          {loginBusy && <p className="login-busy" role="status" aria-live="polite">{role === 'teacher' ? 'Đang kiểm tra mật khẩu giáo viên, thầy chờ ít giây nhé…' : 'Đang kiểm tra đăng nhập với máy chủ của thầy, em chờ ít giây nhé…'}</p>}
           <button type="submit" className="primary big" disabled={loginBusy}>
             {loginBusy ? 'Đang kiểm tra đăng nhập…' : 'Đăng nhập'}</button>
           </form>
           {role === 'teacher'
-            ? <p className="muted">Khu vực này chỉ dành cho giáo viên. Thầy đăng nhập để mở bài, xem điểm và cấp lại mật khẩu cho học sinh.</p>
+            ? <p className="muted">Khu vực này chỉ dành cho giáo viên. Mật khẩu giáo viên được kiểm tra với máy chủ; khi máy chủ chưa nối, chỉ tài khoản giáo viên mẫu/demo đúng mật khẩu mới vào được.</p>
             : <>
                 <ol className="three-rules">
-                  <li>Bấm chọn một đáp án cho mỗi ý.</li>
+                  <li>Kéo thả thẻ đáp án vào ô đích; trên điện thoại chạm thẻ rồi chạm ô đích.</li>
                   <li>Bài tự lưu sau mỗi lựa chọn.</li>
                   <li>Ở lại trang làm bài; rời trang thầy thấy đèn đỏ nhưng bài không bị khóa.</li>
                 </ol>
@@ -1562,7 +1769,23 @@ export default function App() {
           <h2>Bài kiểm tra của lớp 10A</h2>
           <p className="muted">Xin chào {user}. Em chọn bài thầy đã mở để làm nhé.{sessionExpiresAt > 0 && ` Phiên đăng nhập còn hiệu lực đến ${fmtTime(new Date(sessionExpiresAt).toISOString())}.`}</p>
           {loginNotice && <p className="session-alert" role="status">{loginNotice}</p>}
-          <button onClick={logout}>Đăng xuất</button>
+          <section className="panel student-choice" aria-label="Em chọn việc muốn làm">
+            <h3>Em muốn làm gì?</h3>
+            <p className="muted">Em không bắt buộc đổi mật khẩu. Chưa đổi mật khẩu vẫn vào làm bài bình thường.</p>
+            <div className="dialog-actions">
+              <button className="primary big" onClick={() => {
+                const latestExam = exams.find((exam) => exam.code === currentCode && exam.visible)
+                const openExam = exams.find((exam) => exam.visible && examSessionStatus(exam, nowMs) === 'open')
+                const doneExam = exams.find((exam) => exam.visible && progressStore[`${accountId.toLowerCase()}::${exam.code}`]?.result)
+                const target = latestExam ?? openExam ?? doneExam
+                if (target) startExam(target)
+                else setLoginNotice('Thầy chưa mở phiên làm bài. Em chờ thầy mở rồi bấm “Vào làm bài” nhé.')
+              }}>Vào làm bài</button>
+              <button className="big" aria-expanded={showStudentPassword}
+                onClick={() => setShowStudentPassword((old) => !old)}>Đổi mật khẩu</button>
+              <button onClick={logout}>Đăng xuất</button>
+            </div>
+          </section>
           {exams.filter((e) => e.visible).map((exam) => (
             <article key={exam.code} className="exam-row">
               <div>
@@ -1584,9 +1807,11 @@ export default function App() {
             </article>
           ))}
           {exams.every((e) => !e.visible) && <p>Thầy chưa mở bài nào. Em chờ thầy mở bài rồi quay lại nhé.</p>}
+          {showStudentPassword && (
           <section className="panel">
             <h3>Đổi mật khẩu của em</h3>
-            <p className="muted">Em chỉ cần nhập mật khẩu cũ và mật khẩu mới.</p>
+            <p className="muted">Đổi hay không là tùy em. Không đổi mật khẩu vẫn làm bài được.</p>
+            <p className="muted">Tài khoản mẫu/demo trên máy này đổi được ngay tại đây. Tài khoản máy chủ chưa hỗ trợ đổi trong web, em báo thầy cấp lại.</p>
             <label>Mật khẩu cũ
               <input type="password" value={studentOldPass} autoComplete="current-password"
                 onChange={(e) => setStudentOldPass(e.target.value)} placeholder="Nhập mật khẩu cũ" />
@@ -1596,14 +1821,15 @@ export default function App() {
                 onChange={(e) => setStudentNewPass(e.target.value)} placeholder="Nhập mật khẩu mới" />
             </label>
             <button className="primary" onClick={changeStudentPassword}>Đổi mật khẩu</button>
-            {studentPassMsg && <p className="ok">{studentPassMsg}</p>}
+            {studentPassMsg && <p className="sync-note" role="status">{studentPassMsg}</p>}
           </section>
+          )}
         </main>
       )}
 
       {screen === 'take' && current && (
-        <main className={showBook ? 'take-layout with-book' : 'take-layout'}>
-          {showBook && (
+        <main className={showBook && current.allowBook && textbookUrl ? 'take-layout with-book' : 'take-layout'}>
+          {showBook && current.allowBook && textbookUrl && (
             <aside className="book-panel">
               <div className="book-head">
                 <strong>Sách giáo khoa Vật lí 10</strong>
@@ -1621,14 +1847,14 @@ export default function App() {
                 <p className="muted">{current.mode === 'practice' ? 'Bài luyện tập: em mở gợi ý ở từng câu nếu chưa biết cách làm.' : 'Bài kiểm tra: em tự làm, không xem gợi ý và đáp án.'}
                   {current.trackFocus && ' Em ở lại trang này để làm bài; nếu rời khỏi trang, thầy sẽ biết.'}</p>
               </div>
-              {current.allowBook && <button onClick={() => setShowBook(!showBook)}>{showBook ? 'Ẩn sách' : 'Xem sách'}</button>}
+              {current.allowBook && textbookUrl && <button onClick={() => setShowBook(!showBook)}>{showBook ? 'Ẩn sách' : 'Xem sách'}</button>}
               <button onClick={logout}>Đăng xuất</button>
             </div>
             <div className="progress-wrap">
               <div className="sticky-bar">
                 <div className={`timer-chip ${remainingSec <= 60 ? 'danger' : remainingSec <= 300 ? 'warning' : ''}`}
                   role="timer" aria-label={`Thời gian còn lại ${fmtClock(remainingSec)}`}>
-                  <span aria-hidden="true">⏱</span><strong>{fmtClock(remainingSec)}</strong>
+                  <span className="timer-icon" aria-hidden="true">⏱</span><strong>{fmtClock(remainingSec)}</strong>
                   {deadlineMs > 0 && <span className="timer-deadline">hạn {fmtHour(deadlineMs)}</span>}
                 </div>
                 <span className="sticky-count">{answered}/{totalItems} ý</span>
@@ -1646,6 +1872,22 @@ export default function App() {
                 </button>
               </div>
               <div className="progress" aria-hidden="true"><span style={{ width: `${(answered / totalItems) * 100}%` }} /></div>
+              <nav className="qmap" aria-label="Danh sách câu, bấm để nhảy tới câu">
+                {questions.map((q) => {
+                  const done = q.items.every((i) => (answers[i.id] ?? '').trim())
+                  const flagged = flaggedQuestionIds.includes(q.id)
+                  return (
+                    <a key={q.id} href={`#cau-${q.id}`}
+                      aria-label={`Câu ${q.id}${done ? ', đã làm đủ' : ', chưa làm đủ'}${flagged ? ', đang phân vân' : ''}`}
+                      onClick={(e) => { e.preventDefault(); jumpToQuestion(q.id) }}
+                      className={`${done ? 'done' : ''}${flagged ? ' flagged' : ''}`}>
+                      {q.id}{flagged && <span className="qmap-flag" aria-hidden="true">⚑</span>}
+                    </a>
+                  )
+                })}
+              </nav>
+            </div>
+            <div className="take-subbar">
               {lateBySec > 0 && deadlineMs > 0 && !lateNoteClosed && (
                 <p className="late-note" role="status">
                   Em vào muộn {Math.floor(lateBySec / 60)} phút {lateBySec % 60} giây so với lúc thầy mở phiên,
@@ -1680,20 +1922,6 @@ export default function App() {
                   </p>
                 )}
               </details>
-              <nav className="qmap" aria-label="Danh sách câu, bấm để nhảy tới câu">
-                {questions.map((q) => {
-                  const done = q.items.every((i) => (answers[i.id] ?? '').trim())
-                  const flagged = flaggedQuestionIds.includes(q.id)
-                  return (
-                    <a key={q.id} href={`#cau-${q.id}`}
-                      aria-label={`Câu ${q.id}${done ? ', đã làm đủ' : ', chưa làm đủ'}${flagged ? ', đang phân vân' : ''}`}
-                      onClick={(e) => { e.preventDefault(); jumpToQuestion(q.id) }}
-                      className={`${done ? 'done' : ''}${flagged ? ' flagged' : ''}`}>
-                      {q.id}{flagged && <span className="qmap-flag" aria-hidden="true">⚑</span>}
-                    </a>
-                  )
-                })}
-              </nav>
             </div>
             {toolsOpen && (
               <section className="tools-panel" aria-label="Máy tính và ô nháp trong trang">
@@ -1708,11 +1936,11 @@ export default function App() {
                       onKeyDown={(e) => {
                         if (e.key !== 'Enter') return
                         e.preventDefault()
-                        try { setCalcResult(`= ${String(evaluateExpression(calcExpr)).replace('.', ',')}`) }
+                        try { setCalcResult(formatCalcResult(evaluateExpression(calcExpr))) }
                         catch { setCalcResult('Biểu thức chưa đúng, em kiểm tra lại nhé.') }
                       }} />
                     <button type="button" className="primary" onClick={() => {
-                      try { setCalcResult(`= ${String(evaluateExpression(calcExpr)).replace('.', ',')}`) }
+                      try { setCalcResult(formatCalcResult(evaluateExpression(calcExpr))) }
                       catch { setCalcResult('Biểu thức chưa đúng, em kiểm tra lại nhé.') }
                     }}>=</button>
                   </span>
@@ -1727,6 +1955,7 @@ export default function App() {
                   <button type="button" onClick={() => { setCalcExpr(''); setCalcResult('') }}>Xóa</button>
                 </div>
                 {calcResult && <p className="calc-result" role="status">{calcResult}</p>}
+                <p className="muted">Kết quả làm tròn 10 chữ số có nghĩa; dấu ≈ nghĩa là kết quả đã làm tròn.</p>
                 <label>Ô nháp (chỉ lưu trên máy này, không nộp, không gửi cho thầy)
                   <textarea rows={4} value={progress.scratchNotes ?? ''}
                     placeholder="Em nháp tóm tắt, công thức, thay số ở đây…"
@@ -1735,7 +1964,7 @@ export default function App() {
               </section>
             )}
             {questions.map((q) => (
-              <article key={q.id} id={`cau-${q.id}`} className={`question${flaggedQuestionIds.includes(q.id) ? ' question-flagged' : ''}`}>
+              <article key={q.id} id={`cau-${q.id}`} className={`question part-${q.part.charAt(0).toLowerCase()}${flaggedQuestionIds.includes(q.id) ? ' question-flagged' : ''}`}>
                 <div className="question-head">
                   <div>
                     <p className="part">{q.part}</p>
@@ -1752,32 +1981,71 @@ export default function App() {
                 {q.items.map((item) => (
                   <div key={item.id} className="item">
                     <p>{item.label}</p>
-                    {(item.kind === 'choice' || item.kind === 'truefalse') && item.display === 'select' && (
-                      <span className="select-row">
-                        <select aria-label={item.label} value={item.options?.find((opt) => answers[item.id] === opt || Boolean(answers[item.id] && isCorrect(answers[item.id], opt))) ?? ''}
-                          onChange={(e) => setAnswers({ ...answers, [item.id]: e.target.value })}>
-                          <option value="">— Chọn đáp án —</option>
-                          {item.options?.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-                        </select>
-                        {(answers[item.id] ?? '') && <button type="button" onClick={() => setAnswers({ ...answers, [item.id]: '' })}>Bỏ chọn</button>}
-                      </span>
+                    {item.numeric ? (
+                      <div className="step-chips" aria-label="Các bước làm ý này">
+                        <span><strong>1. Công thức · thay số</strong>{item.stepText?.split(':').slice(1).join(':').trim() || item.label}</span>
+                        <span><strong>2. Tính ra đáp số</strong>Em tự tính, rồi tìm đáp số trong các thẻ dưới</span>
+                        <span><strong>3. Kéo thả đáp số</strong>Kéo thẻ vào ô đích, hoặc chạm thẻ rồi chạm ô đích{item.unit ? ` · Đơn vị: ${item.unit}` : ''}</span>
+                      </div>
+                    ) : (
+                      <p className="drag-help">Kéo thả thẻ đáp án vào ô đích. Trên điện thoại: chạm thẻ đáp án trước, rồi chạm ô đích.</p>
                     )}
-                    {(item.kind === 'choice' || item.kind === 'truefalse') && item.display !== 'select' && (
-                      <span className={item.kind === 'truefalse' ? 'options tf-options' : 'options'}>
-                        {item.options?.map((opt, optionIndex) => (
-                          <label key={opt} className="option">
-                            <input type="radio" name={item.id}
-                              checked={answers[item.id] === opt || Boolean(answers[item.id] && isCorrect(answers[item.id], opt))}
-                              onChange={() => setAnswers({ ...answers, [item.id]: opt })} />
-                            {item.kind !== 'truefalse' && <strong>{String.fromCharCode(65 + optionIndex)}.</strong>} {opt}
-                          </label>
-                        ))}
-                        {(answers[item.id] ?? '') && <button type="button" className="clear-choice" onClick={() => setAnswers({ ...answers, [item.id]: '' })}>Bỏ chọn</button>}
-                      </span>
-                    )}
-                    {item.kind === 'text' && (
-                      <textarea rows={2} placeholder="Viết câu kết luận của em: nêu lực căng hai dây OA, OB kèm đơn vị N." value={answers[item.id] ?? ''}
-                        onChange={(e) => setAnswers({ ...answers, [item.id]: e.target.value })} />
+                    <button type="button"
+                      className={`answer-slot${answers[item.id] ? ' filled' : ''}${pickedChip?.itemId === item.id ? ' ready' : ''}`}
+                      aria-label={`Ô đích ý ${item.id}${answers[item.id] ? `, đang có đáp án ${answers[item.id]}` : ', chưa có đáp án'}`}
+                      onClick={() => {
+                        if (pickedChip?.itemId === item.id) {
+                          setAnswers({ ...answers, [item.id]: pickedChip.option })
+                          setPickedChip(null)
+                        }
+                      }}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        let dropped = ''
+                        try {
+                          const parsed = JSON.parse(e.dataTransfer.getData('application/x-ltvl-option') || '{}') as { itemId?: string; option?: string }
+                          if (parsed.itemId === item.id) dropped = parsed.option ?? ''
+                        } catch { dropped = '' }
+                        if (dropped && item.options?.includes(dropped)) {
+                          setAnswers({ ...answers, [item.id]: dropped })
+                          setPickedChip(null)
+                        }
+                      }}>
+                      <span>Ô đích · Đáp án của em:</span>
+                      <strong>{matchChoiceOption(answers[item.id] ?? '', item.options, item.answer, item.accept) || answers[item.id]
+                        || (pickedChip?.itemId === item.id ? `Chạm vào đây để đặt: ${pickedChip.option}` : 'chưa đặt đáp án')}</strong>
+                    </button>
+                    <div className={item.kind === 'truefalse' ? 'answer-chips tf-chips' : 'answer-chips'}
+                      role="group" aria-label={`Các thẻ đáp án ý ${item.id}`}>
+                      {item.options?.map((opt, optionIndex) => {
+                        const placed = answers[item.id] === opt
+                          || Boolean(answers[item.id] && item.kind !== 'text' && isCorrect(answers[item.id], opt, opt === item.answer ? item.accept : undefined))
+                        const picked = pickedChip?.itemId === item.id && pickedChip.option === opt
+                        return (
+                          <button key={opt} type="button" draggable
+                            className={`answer-chip${placed ? ' placed' : ''}${picked ? ' picked' : ''}`}
+                            aria-pressed={picked || placed}
+                            title="Kéo thả vào ô đích, hoặc chạm thẻ này rồi chạm ô đích"
+                            onClick={() => setPickedChip(picked ? null : { itemId: item.id, option: opt })}
+                            onDoubleClick={() => { setAnswers({ ...answers, [item.id]: opt }); setPickedChip(null) }}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('application/x-ltvl-option', JSON.stringify({ itemId: item.id, option: opt })); e.dataTransfer.setData('text/plain', opt)
+                              e.dataTransfer.effectAllowed = 'copy'
+                              setPickedChip({ itemId: item.id, option: opt })
+                            }}>
+                            {item.kind !== 'truefalse' && !/^[a-h]\.\s/.test(opt) && <strong>{String.fromCharCode(65 + optionIndex)}.</strong>} {opt}
+                            {picked && <span className="chip-state">Đang cầm — chạm ô đích</span>}
+                            {placed && !picked && <span className="chip-state">Đã đặt vào ô</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {(answers[item.id] ?? '') && (
+                      <button type="button" className="clear-choice"
+                        onClick={() => { setAnswers({ ...answers, [item.id]: '' }); setPickedChip(null) }}>
+                        Bỏ đáp án khỏi ô
+                      </button>
                     )}
                     {current.mode === 'practice' && <details><summary>Gợi ý cách làm</summary><p>{item.hint}</p></details>}
                   </div>
@@ -1834,12 +2102,10 @@ export default function App() {
             )}
             {!progress.manualLocked && current.mode === 'test' && current.requireFullscreen
               && !isFullscreen && !fullscreenUnsupported && accountId !== teacherId && (
-              <div className="overlay" role="dialog" aria-modal="true" aria-label="Vào toàn màn hình">
-                <div className="dialog">
-                  <h3>Em vào toàn màn hình để làm bài kiểm tra nhé</h3>
-                  <p className="muted">Khi làm bài kiểm tra, em ở lại trang này. Rời trang, chuyển tab, chuyển ứng dụng hay thoát toàn màn hình đều được ghi lại cho thầy.</p>
-                  <button className="primary big" onClick={enterFullscreen}>Vào toàn màn hình và làm bài</button>
-                </div>
+              <div className="integrity-warning" role="status">
+                <strong>Em nên vào toàn màn hình để làm bài kiểm tra.</strong>
+                <span> Chuyển màn hình chỉ bị ghi nhận và báo thầy bằng đèn đỏ, bài không bị khóa.</span>
+                <button className="primary" onClick={enterFullscreen}>Vào toàn màn hình</button>
               </div>
             )}
           </section>
@@ -1908,12 +2174,351 @@ export default function App() {
       {screen === 'teacher' && (
         <main className="card">
           <h2>Khu vực của giáo viên</h2>
-          <p className="muted">ID giáo viên: {teacherId} · Lớp 10A · Bài ôn tập 20 câu · {totalGraded} ý có điểm. Thầy mở hoặc tắt từng bài, chọn luyện tập hay kiểm tra ở dưới.</p>
+          <p className="muted">ID giáo viên: {teacherId} · Lớp 10A · Bài rút gọn 14 câu/44 ý · {totalGraded} ý có điểm. Thầy mở hoặc tắt từng bài, chọn luyện tập hay kiểm tra ở dưới.</p>
           <div className="stats">
             <div><strong>32</strong><span>học sinh lớp 10A</span></div>
             <div><strong>{exams.filter((e) => e.visible).length}/{exams.length}</strong><span>bài đang bật</span></div>
             <div><strong>{focusEvents.length}</strong><span>lần rời trang trong lượt xem này</span></div>
           </div>
+          <section className="panel">
+            <h3>Bảng quản lý trực tiếp</h3>
+            <div className="board-refresh-row">
+              <button className="primary" onClick={refreshTeacherBoard}>Cập nhật tiến độ</button>
+              <span className="muted">Cập nhật lần cuối: {fmtTime(lastBoardUpdatedAt)} · Tự cập nhật mỗi 3 phút</span>
+            </div>
+            {boardSyncMsg && <p className="sync-note" role="status">{boardSyncMsg}</p>}
+            <label>Nhận mã kết quả học sinh gửi
+              <textarea value={resultImportText} onChange={(e) => setResultImportText(e.target.value)}
+                placeholder="Dán mã kết quả học sinh gửi vào đây" rows={3} />
+            </label>
+            <button className="primary" onClick={importResultForTeacher}>Nhận kết quả vào bảng</button>
+            {resultImportMsg && <p className="ok" role="status">{resultImportMsg}</p>}
+            <p className="muted">Đèn xanh là đang làm, đèn xám là chưa vào, dấu ✓ là đã nộp. Học sinh mở tab khác hoặc rời trang thì dòng của em sáng đèn đỏ kèm số lần và thời gian; em quay lại đèn đỏ vẫn giữ, thầy bấm xác nhận mới tắt. Ảnh kèm theo (chỉ ở bài Kiểm tra, chụp thưa 30 giây/lần; Luyện tập không chụp) là màn hình bài làm lúc rời trang; trình duyệt không chụp được nội dung tab khác.</p>
+            <label>Bài đang theo dõi
+              <select value={boardExamCode || exams[0]?.code || ''} onChange={(e) => setBoardExamCode(e.target.value)}>
+                {exams.map((e) => <option key={e.code} value={e.code}>{e.name} — {sessionStatusText(e, nowMs)}</option>)}
+              </select>
+            </label>
+            {(() => {
+              const exam = exams.find((e) => e.code === (boardExamCode || exams[0]?.code)) ?? exams[0]
+              if (!exam) return null
+              const ids = new Map<string, { name: string; order: number; demo: boolean }>()
+              classRoster.forEach((st) => ids.set(st.id.toLowerCase(), { name: st.name, order: st.order, demo: false }))
+              students.forEach((st, index) => {
+                if (!ids.has(st.id.toLowerCase())) {
+                  ids.set(st.id.toLowerCase(), { name: st.name, order: 100 + index, demo: demoStudentIds.includes(st.id.toLowerCase()) })
+                }
+              })
+              Object.keys(progressStore).forEach((key) => {
+                const [sid, code] = key.split('::')
+                if (code === exam.code && sid !== teacherId && !ids.has(sid)) {
+                  ids.set(sid, { name: sid, order: 200, demo: demoStudentIds.includes(sid) })
+                }
+              })
+              const rows = [...ids.entries()].map(([sid, meta]) => {
+                const key = `${sid}::${exam.code}`
+                const p: ProgressState = { ...emptyProgress(), ...progressStore[key] }
+                const done = questions.flatMap((q) => q.items).filter((item) => item.kind !== 'text' && (p.answers[item.id] ?? '').trim()).length
+                const status = p.result ? 'submitted' : p.enteredAt || done > 0 ? 'doing' : 'not-entered'
+                const leaves = countLeaves(p.integrityEvents)
+                return { sid, name: meta.name, order: meta.order, demo: meta.demo, key, p, done, status, leaves }
+              })
+              const realRows = rows.filter((r) => !r.demo && r.order <= 32)
+              const submittedReal = realRows.filter((r) => r.status === 'submitted' && r.p.result)
+              const sortedRows = [...rows].sort((a, b) => {
+                const byOrder = a.order - b.order || a.name.localeCompare(b.name, 'vi')
+                if (studentSort === 'score-desc') return (b.p.result?.score ?? -1) - (a.p.result?.score ?? -1) || byOrder
+                if (studentSort === 'score-asc') return (a.p.result?.score ?? 999) - (b.p.result?.score ?? 999) || byOrder
+                if (studentSort === 'submitted') return String(b.p.submittedAt || '').localeCompare(String(a.p.submittedAt || '')) || byOrder
+                if (studentSort === 'progress') return b.done - a.done || byOrder
+                if (studentSort === 'leaves') return b.leaves - a.leaves || byOrder
+                return byOrder
+              })
+              const counts = {
+                notEntered: realRows.filter((r) => r.status === 'not-entered').length,
+                doing: realRows.filter((r) => r.status === 'doing').length,
+                submitted: submittedReal.length,
+                alerts: rows.filter((r) => r.p.alertActive).length,
+              }
+              const bestStudent = [...submittedReal].sort((a, b) => (b.p.result?.score ?? 0) - (a.p.result?.score ?? 0) || a.order - b.order)[0]
+              const weakestStudent = [...submittedReal].sort((a, b) => (a.p.result?.score ?? 0) - (b.p.result?.score ?? 0) || a.order - b.order)[0]
+              const partStats = ['A', 'B', 'C', 'D', 'E'].map((part) => {
+                const partQuestions = questions.filter((q) => q.part.startsWith(`${part}.`))
+                const gradedItems = partQuestions.flatMap((q) => q.items.filter((item) => item.kind !== 'text'))
+                const correct = submittedReal.reduce((sum, row) => sum + gradedItems.filter((item) =>
+                  isCorrect(row.p.answers[item.id] ?? '', item.answer, item.accept)).length, 0)
+                const total = submittedReal.length * gradedItems.length
+                return { part, label: partQuestions[0]?.part ?? `Phần ${part}`, correct, total, rate: total ? correct * 100 / total : 0 }
+              })
+              return (
+                <>
+                  <div className="stats">
+                    <div><strong>{counts.notEntered}/32</strong><span>chưa vào</span></div>
+                    <div><strong>{counts.doing}/32</strong><span>đang làm</span></div>
+                    <div><strong>{counts.submitted}/32</strong><span>đã nộp</span></div>
+                    <div><strong>{counts.alerts}</strong><span>đèn đỏ chờ thầy xác nhận</span></div>
+                  </div>
+                  <p className="muted">
+                    {exam.sessionOpen && exam.sessionStartedAt && exam.sessionEndsAt
+                      ? <>Phiên mở lúc <strong>{fmtTime(exam.sessionStartedAt)}</strong>, hạn chót chung của cả lớp{' '}
+                          <strong>{fmtHour(new Date(exam.sessionEndsAt).getTime())}</strong>
+                          {' '}({fmtTime(exam.sessionEndsAt)}), còn <strong>{fmtClock((new Date(exam.sessionEndsAt).getTime() - nowMs) / 1000)}</strong>.
+                          Học sinh vào muộn còn ít thời gian hơn; cột “Hạn chót / còn lại” dưới đây dùng đúng hạn chót trên đồng hồ của học sinh.</>
+                      : 'Phiên chưa mở. Khi thầy mở phiên, cả lớp dùng chung một hạn chót; học sinh vào muộn còn ít thời gian hơn.'}
+                  </p>
+                  <div className="dialog-actions">
+                    <button className="primary" onClick={() => setSessionOpen(exam, true)}>Mở phiên bài này</button>
+                    <button onClick={() => {
+                      setSessionOpen(exam, false)
+                      setSecurityMsg('Đã đóng phiên cả lớp cho bài này. Học sinh chưa vào sẽ không vào mới được; tiến độ đã làm vẫn giữ nguyên.')
+                    }}>Đóng phiên cả lớp</button>
+                  </div>
+                  <div className="analysis-grid">
+                    <section className="analysis-card">
+                      <h4>Bạn làm đúng nhiều nhất</h4>
+                      {bestStudent?.p.result
+                        ? <p><strong>{bestStudent.name}</strong><br />{bestStudent.p.result.score}/{bestStudent.p.result.total} ý · {(bestStudent.p.result.score * 10 / bestStudent.p.result.total).toFixed(1).replace('.', ',')} điểm</p>
+                        : <p>Chưa có học sinh thật nộp bài.</p>}
+                    </section>
+                    <section className="analysis-card">
+                      <h4>Bạn yếu nhất trong bài đã nộp</h4>
+                      {weakestStudent?.p.result
+                        ? <p><strong>{weakestStudent.name}</strong><br />{weakestStudent.p.result.score}/{weakestStudent.p.result.total} ý · {(weakestStudent.p.result.score * 10 / weakestStudent.p.result.total).toFixed(1).replace('.', ',')} điểm</p>
+                        : <p>Chưa có học sinh thật nộp bài.</p>}
+                    </section>
+                    <section className="analysis-card">
+                      <h4>Đúng theo phần A–E</h4>
+                      <div className="part-bars">
+                        {partStats.map((part) => (
+                          <div key={part.part} className="part-bar-row" title={part.label}>
+                            <span>Phần {part.part}</span>
+                            <span className="part-bar"><span style={{ width: `${Math.min(100, part.rate)}%` }} /></span>
+                            <strong>{part.total ? `${Math.round(part.rate)}%` : '—'}</strong>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="muted">Chỉ tính {submittedReal.length} bài thật đã nộp; demo không tính vào lớp.</p>
+                    </section>
+                  </div>
+                  <div className="sort-row">
+                    <label>Sắp xếp danh sách học sinh
+                      <select value={studentSort} onChange={(e) => setStudentSort(e.target.value as typeof studentSort)}>
+                        <option value="roster">Thứ tự bảng điểm / sổ điểm</option>
+                        <option value="score-desc">Điểm cao → thấp</option>
+                        <option value="score-asc">Điểm thấp → cao</option>
+                        <option value="submitted">Thời gian nộp mới nhất trước</option>
+                        <option value="progress">Tiến độ nhiều → ít</option>
+                        <option value="leaves">Số lần chuyển màn hình nhiều → ít</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="board-wrap">
+                    <table className="board-table">
+                      <thead><tr><th>STT</th><th>Trạng thái</th><th>Học sinh</th><th>Tiến độ</th><th>Điểm /{totalGraded}</th><th>Điểm /10</th><th>Thời gian nộp</th><th>Hạn chót / còn lại</th><th>Chuyển màn hình</th><th>Cảnh báo</th><th>Thầy xử lý</th></tr></thead>
+                      <tbody>
+                        {sortedRows.map(({ sid, name, order, demo, key, p, done, status }) => {
+                          const leaves = countLeaves(p.integrityEvents)
+                          const warnings = p.integrityEvents.filter((e) => !['return', 'focus', 'fullscreen-enter', 'acknowledged'].includes(e.type)).length
+                          const lastLeave = [...p.integrityEvents].reverse().find((e) => leaveTypes.includes(e.type))
+                          const light = p.alertActive ? 'red' : status === 'doing' ? 'green' : status === 'submitted' ? 'done' : 'gray'
+                          return (
+                            <tr key={key} className={p.alertActive ? 'alert-row' : ''}>
+                              <td>{order <= 32 ? order : 'Demo'}</td>
+                              <td><span className={`status-light ${light}`}>{status === 'submitted' && !p.alertActive ? '✓' : ''}</span>
+                                {p.alertActive ? 'Cảnh báo rời trang' : status === 'submitted' ? 'Đã nộp' : status === 'doing' ? 'Đang làm' : 'Chưa vào'}
+                                {p.manualLocked && ' · Thầy đang khóa'}</td>
+                              <td><strong>{name}</strong>{demo && <> <span className="muted">(demo, không tính lớp)</span></>}<br /><span className="muted">{sid}</span></td>
+                              <td>{done}/{totalGraded} ý có điểm{(p.answers[conclusionItemId] ?? '').trim() ? <><br /><span className="muted">Đã chọn kết luận</span></> : <><br /><span className="muted">Chưa chọn kết luận</span></>}</td>
+                              <td>{p.result ? <strong>{p.result.score}/{p.result.total}</strong> : 'Chưa nộp'}</td>
+                              <td>{p.result ? <strong>{(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')}</strong> : '—'}</td>
+                              <td>{p.submittedAt ? fmtTime(p.submittedAt) : '—'}</td>
+                              <td>{(() => {
+                                const studentDeadline = deadlineFor(exam, p.startedAt)
+                                if (p.result) return p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp'
+                                if (!p.startedAt || !studentDeadline) return 'Chưa tính giờ'
+                                const lateSec = exam.sessionStartedAt && p.enteredAt
+                                  ? Math.round((new Date(p.enteredAt).getTime() - new Date(exam.sessionStartedAt).getTime()) / 1000) : 0
+                                return <><strong>{fmtClock((studentDeadline - nowMs) / 1000)}</strong>
+                                  <br /><span className="muted">Hạn chót {fmtHour(studentDeadline)}
+                                  {p.enteredAt && <> · Vào lúc {fmtHour(new Date(p.enteredAt).getTime())}</>}
+                                  {lateSec > 60 && <> · Vào muộn {Math.floor(lateSec / 60)} phút {lateSec % 60} giây</>}</span></>
+                              })()}</td>
+                              <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
+                              <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong>
+                                <br /><span className="muted">{name} · Câu {p.alertQuestionId || '—'} · Ảnh bài làm lúc rời trang, không phải nội dung tab khác</span>
+                                {p.alertScreenshot
+                                  ? <button className="shot-thumb" onClick={() => setZoomShot({ src: p.alertScreenshot, title: `${name} · Câu ${p.alertQuestionId || '—'} · ${fmtTime(p.lastAlertAt)}` })}>
+                                      <img src={p.alertScreenshot} alt={`Màn hình bài làm của ${name} lúc rời trang`} />
+                                      <span>Bấm xem phóng to</span>
+                                    </button>
+                                  : <><br /><span className="muted">Máy chưa chụp được ảnh, vẫn có đèn đỏ và nhật ký.</span></>}
+                              </>}</td>
+                              <td><div className="board-actions">
+                                {p.alertActive && <button className="primary" onClick={() => acknowledgeAlert(key)}>Thầy xác nhận, tắt đèn đỏ</button>}
+                                {p.manualLocked
+                                  ? <button onClick={() => setStudentAccess(sid, exam.code, false)}>Mở khóa / cho phép</button>
+                                  : <button onClick={() => setStudentAccess(sid, exam.code, true)}>Khóa học sinh này</button>}
+                              </div></td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )
+            })()}
+          </section>
+          <section className="panel">
+            <h3>Thống kê từng câu/ý và đáp án nhiễu bị kéo nhầm</h3>
+            <p className="muted">Mặc định chỉ tính bài thật đã nộp, không tính demo. Thầy có thể xem riêng nhóm đang làm; hai nhóm không trộn vào nhau.</p>
+            <div className="dialog-actions" role="tablist" aria-label="Phạm vi thống kê">
+              <button className={statsScope === 'submitted' ? 'primary' : ''} onClick={() => setStatsScope('submitted')}>Chỉ bài đã nộp</button>
+              <button className={statsScope === 'doing' ? 'primary' : ''} onClick={() => setStatsScope('doing')}>Đang làm (chưa nộp)</button>
+            </div>
+            <div className="sort-row">
+              <label>Sắp xếp câu/ý
+                <select value={itemSort} onChange={(e) => setItemSort(e.target.value as typeof itemSort)}>
+                  <option value="order">Thứ tự câu/ý</option>
+                  <option value="correct-desc">Tỉ lệ đúng cao → thấp (thường đúng)</option>
+                  <option value="correct-asc">Tỉ lệ đúng thấp → cao (thường sai)</option>
+                  <option value="wrong-desc">Số lượt sai nhiều → ít</option>
+                  <option value="distractor-desc">Đáp án nhiễu bị kéo nhầm nhiều nhất trước</option>
+                </select>
+              </label>
+            </div>
+            {(() => {
+              const exam = exams.find((e) => e.code === (boardExamCode || exams[0]?.code)) ?? exams[0]
+              if (!exam) return null
+              const progresses = Object.entries(progressStore)
+                .filter(([key]) => key.endsWith(`::${exam.code}`) && !key.startsWith(`${teacherId}::`)
+                  && !demoStudentIds.includes(key.split('::')[0]))
+                .map(([, value]) => ({ ...emptyProgress(), ...value }))
+                .filter((pr) => statsScope === 'submitted' ? Boolean(pr.result) : !pr.result && (pr.enteredAt || Object.values(pr.answers).some((v) => v.trim())))
+              const itemRows = questions.flatMap((q) => q.items.map((item) => {
+                const options = item.options ?? []
+                const counts = options.map((opt) => progresses.filter((pr) => {
+                  const given = pr.answers[item.id] ?? ''
+                  return given === opt || Boolean(given && item.kind !== 'text' && isCorrect(given, opt, opt === item.answer ? item.accept : undefined))
+                }).length)
+                const answeredCount = counts.reduce((sum, count) => sum + count, 0)
+                const correctIndex = options.indexOf(item.answer)
+                const correctCount = correctIndex >= 0 ? counts[correctIndex] : 0
+                const wrongCount = item.kind === 'text' ? 0 : Math.max(0, answeredCount - correctCount)
+                const commonDistractor = options
+                  .map((opt, index) => ({ opt, index, count: counts[index] }))
+                  .filter((row) => row.index !== correctIndex)
+                  .sort((a, b) => b.count - a.count || a.index - b.index)[0]
+                return {
+                  q, item, options, counts, answeredCount, correctIndex, correctCount, wrongCount,
+                  commonDistractor: item.kind === 'text' ? undefined : commonDistractor,
+                  correctRate: progresses.length && item.kind !== 'text' ? correctCount * 100 / progresses.length : -1,
+                  wrongRate: progresses.length && item.kind !== 'text' ? wrongCount * 100 / progresses.length : -1,
+                }
+              }))
+              const sortedItemRows = [...itemRows].sort((a, b) => {
+                if (itemSort === 'correct-desc') return b.correctRate - a.correctRate || a.q.id - b.q.id
+                if (itemSort === 'correct-asc') return a.correctRate - b.correctRate || a.q.id - b.q.id
+                if (itemSort === 'wrong-desc') return b.wrongCount - a.wrongCount || b.wrongRate - a.wrongRate
+                if (itemSort === 'distractor-desc') return (b.commonDistractor?.count ?? 0) - (a.commonDistractor?.count ?? 0)
+                return a.q.id - b.q.id || a.item.id.localeCompare(b.item.id, 'vi', { numeric: true })
+              })
+              const gradedRows = itemRows.filter((row) => row.item.kind !== 'text')
+              const oftenCorrect = [...gradedRows].sort((a, b) => b.correctRate - a.correctRate)[0]
+              const oftenWrong = [...gradedRows].sort((a, b) => b.wrongRate - a.wrongRate || b.wrongCount - a.wrongCount)[0]
+              const questionRows = questions.map((q) => {
+                const rows = gradedRows.filter((row) => row.q.id === q.id)
+                const correct = rows.reduce((sum, row) => sum + row.correctCount, 0)
+                const total = progresses.length * rows.length
+                const wrong = rows.reduce((sum, row) => sum + row.wrongCount, 0)
+                const distractor = rows
+                  .map((row) => row.commonDistractor ? { ...row.commonDistractor, itemId: row.item.id } : null)
+                  .filter(Boolean)
+                  .sort((a, b) => (b?.count ?? 0) - (a?.count ?? 0))[0]
+                return { q, correct, total, wrong, rate: total ? correct * 100 / total : 0, distractor }
+              }).sort((a, b) => {
+                if (itemSort === 'correct-desc') return b.rate - a.rate
+                if (itemSort === 'correct-asc') return a.rate - b.rate
+                if (itemSort === 'wrong-desc') return b.wrong - a.wrong
+                if (itemSort === 'distractor-desc') return (b.distractor?.count ?? 0) - (a.distractor?.count ?? 0)
+                return a.q.id - b.q.id
+              })
+              return (
+                <>
+                  <div className="analysis-grid">
+                    <section className="analysis-card">
+                      <h4>Ý thường đúng nhất</h4>
+                      {progresses.length && oftenCorrect
+                        ? <p><strong>Câu {oftenCorrect.q.id} · {oftenCorrect.item.id}</strong><br />Đúng {oftenCorrect.correctCount}/{progresses.length} bài ({Math.round(oftenCorrect.correctRate)}%)</p>
+                        : <p>Chưa có bài thật trong nhóm này.</p>}
+                    </section>
+                    <section className="analysis-card">
+                      <h4>Ý thường sai nhất</h4>
+                      {progresses.length && oftenWrong
+                        ? <p><strong>Câu {oftenWrong.q.id} · {oftenWrong.item.id}</strong><br />Sai {oftenWrong.wrongCount}/{progresses.length} bài ({Math.round(oftenWrong.wrongRate)}%){oftenWrong.commonDistractor && oftenWrong.commonDistractor.count > 0 && <><br />Nhiễu bị kéo nhầm nhiều nhất: <strong>{oftenWrong.commonDistractor.opt}</strong> ({oftenWrong.commonDistractor.count} lượt)</>}</p>
+                        : <p>Chưa có bài thật trong nhóm này.</p>}
+                    </section>
+                    <section className="analysis-card">
+                      <h4>Số bài đang thống kê</h4>
+                      <p><strong>{progresses.length}</strong> bài thật {statsScope === 'submitted' ? 'đã nộp' : 'đang làm'}<br />
+                      <span className="muted">Demo bị loại khỏi thống kê lớp.</span></p>
+                    </section>
+                  </div>
+                  <h4>Thống kê theo câu</h4>
+                  <div className="board-wrap">
+                    <table className="board-table">
+                      <thead><tr><th>Câu</th><th>Phần</th><th>Đúng</th><th>Tỉ lệ đúng</th><th>Sai</th><th>Nhiễu bị kéo nhầm nhiều nhất</th></tr></thead>
+                      <tbody>
+                        {questionRows.map(({ q, correct, total, wrong, rate, distractor }) => (
+                          <tr key={q.id}>
+                            <td><strong>Câu {q.id}</strong><br /><span className="muted">{q.title}</span></td>
+                            <td>{q.part}</td>
+                            <td>{correct}/{total}</td>
+                            <td><strong>{total ? `${Math.round(rate)}%` : '—'}</strong></td>
+                            <td>{wrong}</td>
+                            <td>{distractor && distractor.count > 0
+                              ? <><strong>{distractor.opt}</strong><br /><span className="muted">Ý {distractor.itemId} · {distractor.count} lượt</span></>
+                              : 'Chưa có'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <h4>Thống kê từng ý và từng đáp án nhiễu</h4>
+                  <div className="board-wrap">
+                    <table className="board-table item-stats-table">
+                      <thead><tr><th>Câu/ý</th><th>Số lượt kéo từng phương án</th><th>Đúng</th><th>Tỉ lệ đúng</th><th>Sai</th><th>Nhiễu bị kéo nhầm nhiều nhất</th><th>Chưa làm</th></tr></thead>
+                      <tbody>
+                        {sortedItemRows.map(({ q, item, options, counts, answeredCount, correctIndex, correctCount, wrongCount, commonDistractor, correctRate }) => (
+                          <tr key={item.id}>
+                            <td><strong>Câu {q.id} · {item.id}</strong><br /><span className="muted">{q.part} · {item.label}</span></td>
+                            <td>
+                              {options.map((opt, index) => (
+                                <div key={opt} className={index === correctIndex ? 'option-count correct-option' : 'option-count'}>
+                                  {!/^[a-h]\.\s/.test(opt) && <strong>{String.fromCharCode(65 + index)}.</strong>} {opt}: <strong>{counts[index]}</strong>
+                                  {index === correctIndex ? (item.kind === 'text' ? ' · kết luận đúng' : ' · đáp án đúng') : item.kind === 'text' ? ' · kết luận chưa đúng' : ' · đáp án nhiễu'}
+                                </div>
+                              ))}
+                            </td>
+                            <td>{item.kind === 'text' ? 'Thầy đọc riêng' : <strong>{correctCount}/{progresses.length}</strong>}</td>
+                            <td>{item.kind === 'text' || !progresses.length ? '—' : <strong>{Math.round(correctRate)}%</strong>}</td>
+                            <td>{item.kind === 'text' ? '—' : wrongCount}</td>
+                            <td>{commonDistractor && commonDistractor.count > 0
+                              ? <><strong>{String.fromCharCode(65 + commonDistractor.index)}. {commonDistractor.opt}</strong><br /><span className="muted">{commonDistractor.count} lượt kéo nhầm</span></>
+                              : 'Chưa có'}</td>
+                            <td>{Math.max(0, progresses.length - answeredCount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )
+            })()}
+          </section>
+          <section className="panel">
+            <h3>Cài đặt bài kiểm tra</h3>
+            <p className="muted">Mở/tắt phiên, thời gian 45 phút mặc định, sách, đèn đỏ không khóa và khóa đáp án mặc định.</p>
           {exams.map((exam) => (
             <article key={exam.code} className="exam-row">
               <div>
@@ -1949,189 +2554,6 @@ export default function App() {
               </div>
             </article>
           ))}
-          <section className="panel">
-            <h3>Bảng quản lý trực tiếp</h3>
-            <div className="board-refresh-row">
-              <button className="primary" onClick={refreshTeacherBoard}>Cập nhật tiến độ</button>
-              <span className="muted">Cập nhật lần cuối: {fmtTime(lastBoardUpdatedAt)} · Tự cập nhật mỗi 3 phút</span>
-            </div>
-            <label>Nhận mã kết quả học sinh gửi
-              <textarea value={resultImportText} onChange={(e) => setResultImportText(e.target.value)}
-                placeholder="Dán mã kết quả học sinh gửi vào đây" rows={3} />
-            </label>
-            <button className="primary" onClick={importResultForTeacher}>Nhận kết quả vào bảng</button>
-            {resultImportMsg && <p className="ok" role="status">{resultImportMsg}</p>}
-            <p className="muted">Đèn xanh là đang làm, đèn xám là chưa vào, dấu ✓ là đã nộp. Học sinh mở tab khác hoặc rời trang thì dòng của em sáng đèn đỏ kèm số lần và thời gian; em quay lại đèn đỏ vẫn giữ, thầy bấm xác nhận mới tắt. Ảnh kèm theo (chỉ ở bài Kiểm tra, chụp thưa 30 giây/lần; Luyện tập không chụp) là màn hình bài làm lúc rời trang; trình duyệt không chụp được nội dung tab khác.</p>
-            <label>Bài đang theo dõi
-              <select value={boardExamCode || exams[0]?.code || ''} onChange={(e) => setBoardExamCode(e.target.value)}>
-                {exams.map((e) => <option key={e.code} value={e.code}>{e.name} — {sessionStatusText(e, nowMs)}</option>)}
-              </select>
-            </label>
-            {(() => {
-              const exam = exams.find((e) => e.code === (boardExamCode || exams[0]?.code)) ?? exams[0]
-              if (!exam) return null
-              const ids = new Map<string, string>()
-              students.forEach((st) => ids.set(st.id.toLowerCase(), st.name))
-              Object.keys(progressStore).forEach((key) => {
-                const [sid, code] = key.split('::')
-                if (code === exam.code && sid !== teacherId && !ids.has(sid)) ids.set(sid, sid)
-              })
-              const rows = [...ids.entries()].map(([sid, name]) => {
-                const key = `${sid}::${exam.code}`
-                const p: ProgressState = { ...emptyProgress(), ...progressStore[key] }
-                const done = Object.values(p.answers).filter((v) => v.trim()).length
-                const status = p.result ? 'submitted' : p.enteredAt || done > 0 ? 'doing' : 'not-entered'
-                return { sid, name, key, p, done, status }
-              })
-              const counts = {
-                notEntered: rows.filter((r) => r.status === 'not-entered').length,
-                doing: rows.filter((r) => r.status === 'doing').length,
-                submitted: rows.filter((r) => r.status === 'submitted').length,
-                alerts: rows.filter((r) => r.p.alertActive).length,
-              }
-              return (
-                <>
-                  <div className="stats">
-                    <div><strong>{counts.notEntered}</strong><span>chưa vào</span></div>
-                    <div><strong>{counts.doing}</strong><span>đang làm</span></div>
-                    <div><strong>{counts.submitted}</strong><span>đã nộp</span></div>
-                    <div><strong>{counts.alerts}</strong><span>đèn đỏ chờ thầy xác nhận</span></div>
-                  </div>
-                  <p className="muted">
-                    {exam.sessionOpen && exam.sessionStartedAt && exam.sessionEndsAt
-                      ? <>Phiên mở lúc <strong>{fmtTime(exam.sessionStartedAt)}</strong>, hạn chót chung của cả lớp{' '}
-                          <strong>{fmtHour(new Date(exam.sessionEndsAt).getTime())}</strong>
-                          {' '}({fmtTime(exam.sessionEndsAt)}), còn <strong>{fmtClock((new Date(exam.sessionEndsAt).getTime() - nowMs) / 1000)}</strong>.
-                          Học sinh vào muộn còn ít thời gian hơn; cột “Hạn chót / còn lại” dưới đây dùng đúng hạn chót trên đồng hồ của học sinh.</>
-                      : 'Phiên chưa mở. Khi thầy mở phiên, cả lớp dùng chung một hạn chót; học sinh vào muộn còn ít thời gian hơn.'}
-                  </p>
-                  <div className="dialog-actions">
-                    <button className="primary" onClick={() => setSessionOpen(exam, true)}>Mở phiên bài này</button>
-                    <button onClick={() => {
-                      setSessionOpen(exam, false)
-                      setSecurityMsg('Đã đóng phiên cả lớp cho bài này. Học sinh chưa vào sẽ không vào mới được; tiến độ đã làm vẫn giữ nguyên.')
-                    }}>Đóng phiên cả lớp</button>
-                  </div>
-                  <div className="board-wrap">
-                    <table className="board-table">
-                      <thead><tr><th>Trạng thái</th><th>Học sinh</th><th>Tiến độ</th><th>Hạn chót / còn lại</th><th>Điểm</th><th>Rời trang</th><th>Cảnh báo</th><th>Thầy xử lý</th></tr></thead>
-                      <tbody>
-                        {rows.map(({ sid, name, key, p, done, status }) => {
-                          const leaves = countLeaves(p.integrityEvents)
-                          const warnings = p.integrityEvents.filter((e) => !['return', 'focus', 'fullscreen-enter', 'acknowledged'].includes(e.type)).length
-                          const lastLeave = [...p.integrityEvents].reverse().find((e) => leaveTypes.includes(e.type))
-                          const light = p.alertActive ? 'red' : status === 'doing' ? 'green' : status === 'submitted' ? 'done' : 'gray'
-                          return (
-                            <tr key={key} className={p.alertActive ? 'alert-row' : ''}>
-                              <td><span className={`status-light ${light}`}>{status === 'submitted' && !p.alertActive ? '✓' : ''}</span>
-                                {p.alertActive ? 'Cảnh báo rời trang' : status === 'submitted' ? 'Đã nộp' : status === 'doing' ? 'Đang làm' : 'Chưa vào'}
-                                {p.manualLocked && ' · Thầy đang khóa'}</td>
-                              <td><strong>{name}</strong><br /><span className="muted">{sid}</span></td>
-                              <td>{done}/{totalItems} ý</td>
-                              <td>{(() => {
-                                const studentDeadline = deadlineFor(exam, p.startedAt)
-                                if (p.result) return p.submitReason === 'timeout' ? 'Hết giờ tự nộp' : 'Đã nộp'
-                                if (!p.startedAt || !studentDeadline) return 'Chưa tính giờ'
-                                const lateSec = exam.sessionStartedAt && p.enteredAt
-                                  ? Math.round((new Date(p.enteredAt).getTime() - new Date(exam.sessionStartedAt).getTime()) / 1000) : 0
-                                return <><strong>{fmtClock((studentDeadline - nowMs) / 1000)}</strong>
-                                  <br /><span className="muted">Hạn chót {fmtHour(studentDeadline)}
-                                  {p.enteredAt && <> · Vào lúc {fmtHour(new Date(p.enteredAt).getTime())}</>}
-                                  {lateSec > 60 && <> · Vào muộn {Math.floor(lateSec / 60)} phút {lateSec % 60} giây</>}</span></>
-                              })()}</td>
-                              <td>{p.result ? <>{p.result.score}/{p.result.total} · {(p.result.score * 10 / p.result.total).toFixed(1).replace('.', ',')} điểm{p.submittedAt && <><br /><span className="muted">Nộp lúc {fmtTime(p.submittedAt)}</span></>}</> : '—'}</td>
-                              <td>{leaves} lần{lastLeave && <><br /><span className="muted">{fmtTime(lastLeave.at)}</span></>}</td>
-                              <td>{warnings} cảnh báo{p.alertActive && p.lastAlertAt && <><br /><strong className="bad">Đèn đỏ từ {fmtTime(p.lastAlertAt)}</strong>
-                                <br /><span className="muted">{name} · Câu {p.alertQuestionId || '—'} · Ảnh bài làm lúc rời trang, không phải nội dung tab khác</span>
-                                {p.alertScreenshot
-                                  ? <button className="shot-thumb" onClick={() => setZoomShot({ src: p.alertScreenshot, title: `${name} · Câu ${p.alertQuestionId || '—'} · ${fmtTime(p.lastAlertAt)}` })}>
-                                      <img src={p.alertScreenshot} alt={`Màn hình bài làm của ${name} lúc rời trang`} />
-                                      <span>Bấm xem phóng to</span>
-                                    </button>
-                                  : <><br /><span className="muted">Máy chưa chụp được ảnh, vẫn có đèn đỏ và nhật ký.</span></>}
-                              </>}</td>
-                              <td><div className="board-actions">
-                                {p.alertActive && <button className="primary" onClick={() => acknowledgeAlert(key)}>Thầy xác nhận, tắt đèn đỏ</button>}
-                                {p.manualLocked
-                                  ? <button onClick={() => setStudentAccess(sid, exam.code, false)}>Mở khóa / cho phép</button>
-                                  : <button onClick={() => setStudentAccess(sid, exam.code, true)}>Khóa học sinh này</button>}
-                              </div></td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )
-            })()}
-          </section>
-          <section className="panel">
-            <h3>Thống kê từng ý theo lựa chọn</h3>
-            <p className="muted">Mặc định chỉ tính bài đã nộp. Thầy có thể xem riêng tiến độ đang làm; hai nhóm không trộn vào nhau.</p>
-            <div className="dialog-actions" role="tablist" aria-label="Phạm vi thống kê">
-              <button className={statsScope === 'submitted' ? 'primary' : ''} onClick={() => setStatsScope('submitted')}>Chỉ bài đã nộp</button>
-              <button className={statsScope === 'doing' ? 'primary' : ''} onClick={() => setStatsScope('doing')}>Đang làm (chưa nộp)</button>
-            </div>
-            {(() => {
-              const exam = exams.find((e) => e.code === (boardExamCode || exams[0]?.code)) ?? exams[0]
-              if (!exam) return null
-              const progresses = Object.entries(progressStore)
-                .filter(([key]) => key.endsWith(`::${exam.code}`) && !key.startsWith(`${teacherId}::`))
-                .map(([, value]) => ({ ...emptyProgress(), ...value }))
-                .filter((pr) => statsScope === 'submitted' ? Boolean(pr.result) : !pr.result && (pr.enteredAt || Object.values(pr.answers).some((v) => v.trim())))
-              return (
-                <div className="board-wrap">
-                  <table className="board-table item-stats-table">
-                    <thead><tr><th>Ý</th><th>Số chọn từng phương án</th><th>Đúng</th><th>Sai phổ biến nhất</th><th>Chưa làm</th></tr></thead>
-                    <tbody>
-                      {questions.flatMap((q) => q.items.map((item) => {
-                        if (item.kind === 'text' || !item.options) {
-                          const done = progresses.filter((pr) => (pr.answers[item.id] ?? '').trim()).length
-                          return (
-                            <tr key={item.id}>
-                              <td><strong>Câu {q.id} · {item.id}</strong><br /><span className="muted">{item.label}</span></td>
-                              <td>Câu kết luận thầy đọc riêng</td>
-                              <td>—</td><td>—</td><td>{Math.max(0, progresses.length - done)}</td>
-                            </tr>
-                          )
-                        }
-                        const counts = item.options.map((opt) => progresses.filter((pr) => {
-                          const given = pr.answers[item.id] ?? ''
-                          return given === opt || Boolean(given && isCorrect(given, opt))
-                        }).length)
-                        const answeredCount = counts.reduce((sum, count) => sum + count, 0)
-                        const correctIndex = item.options.indexOf(item.answer)
-                        const correctCount = correctIndex >= 0 ? counts[correctIndex] : 0
-                        const wrong = item.options
-                          .map((opt, index) => ({ opt, index, count: counts[index] }))
-                          .filter((row) => row.index !== correctIndex)
-                          .sort((a, b) => b.count - a.count)[0]
-                        return (
-                          <tr key={item.id}>
-                            <td><strong>Câu {q.id} · {item.id}</strong><br /><span className="muted">{item.label}</span></td>
-                            <td>
-                              {item.options.map((opt, index) => (
-                                <div key={opt} className={index === correctIndex ? 'option-count correct-option' : 'option-count'}>
-                                  <strong>{String.fromCharCode(65 + index)}.</strong> {opt}: <strong>{counts[index]}</strong>
-                                  {index === correctIndex ? ' · đáp án đúng' : ''}
-                                </div>
-                              ))}
-                            </td>
-                            <td><strong>{correctCount}/{answeredCount}</strong><br />
-                              <span className="muted">{answeredCount ? `${Math.round(correctCount * 100 / answeredCount)}%` : 'chưa có bài'}</span></td>
-                            <td>{wrong && wrong.count > 0
-                              ? <><strong>{String.fromCharCode(65 + wrong.index)}. {wrong.opt}</strong><br /><span className="muted">{wrong.count} học sinh chọn</span></>
-                              : 'Chưa có lỗi sai'}</td>
-                            <td>{Math.max(0, progresses.length - answeredCount)}</td>
-                          </tr>
-                        )
-                      }))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            })()}
           </section>
           <section className="panel">
             <h3>Phiên đăng nhập của học sinh</h3>
@@ -2232,7 +2654,12 @@ export default function App() {
           </section>
           <section className="panel">
             <h3>Bảo mật giáo viên</h3>
-            <p className="muted">Phần này chỉ dành cho giáo viên. Học sinh không cần mã 6 số, chỉ đăng nhập bằng ID và mật khẩu thầy cấp.</p>
+            <p className="muted">Phần này chỉ dành cho giáo viên. Học sinh không cần mã 6 số, chỉ đăng nhập bằng ID và mật khẩu thầy cấp.
+              {authMethod === 'server'
+                ? ' Thầy đang đăng nhập bằng mật khẩu máy chủ; đổi mật khẩu máy chủ chưa làm trong web này.'
+                : authMethod === 'sample'
+                  ? ' Thầy đang đăng nhập bằng tài khoản giáo viên mẫu/demo trên máy này; đổi mật khẩu ở đây chỉ đổi trên máy này.'
+                  : ''}</p>
             <label>Mật khẩu giáo viên hiện tại
               <input type="password" value={teacherOldPass} autoComplete="current-password"
                 onChange={(e) => setTeacherOldPass(e.target.value)} placeholder="Nhập mật khẩu hiện tại" />
@@ -2252,7 +2679,7 @@ export default function App() {
                 onChange={(e) => toggleTwoFactor(e.target.checked)} />
               Bật xác thực hai lớp cho giáo viên bằng mã 6 số
             </label>
-            {securityMsg && <p className="ok">{securityMsg}</p>}
+            {securityMsg && <p className="sync-note" role="status">{securityMsg}</p>}
           </section>
 
           <section className="panel">
